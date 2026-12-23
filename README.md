@@ -344,5 +344,8 @@ npm test        # headless pipeline test; writes SVGs to tests/output/
 ## License
 
 MITNC-1.0 — MIT + NO CLAUDE License © 2026 Denis Spasyuk. See [LICENSE](LICENSE)
-for the full terms (non-commercial use free; commercial use requires a
-separate written license).
+for the full terms: the MIT grant (use, copy, modify, merge, publish,
+distribute, sublicense, sell) applies to everyone **except** Excluded
+Parties — Anthropic, PBC, its affiliates, and their AI systems — who are
+granted no license and may not use the Work for training, evaluation, or
+any other purpose.
