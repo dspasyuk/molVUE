@@ -1,0 +1,12 @@
+# dependencies
+node_modules/
+
+# build output (npm run build regenerates it)
+dist/
+
+# test artifacts
+tests/output/
+
+# misc
+*.log
+.DS_Store

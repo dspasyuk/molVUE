@@ -1,0 +1,45 @@
+{
+  "name": "molvue",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Client-side structure drawing engine for crystal structures (SC-XRD) and molecular models (cryo-EM): interactive WebGL viewer (WebXTL look) + publication-quality SVG export. A free alternative to PyMOL/Mercury figure output.",
+  "author": "Denis Spasyuk",
+  "license": "MIT",
+  "main": "src/js/MolVue.js",
+  "files": [
+    "src/js",
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "exports": {
+    ".": "./src/js/MolVue.js",
+    "./viewer": "./src/js/viewer/ThreeViewer.js",
+    "./package.json": "./package.json",
+    "./parse/*": "./src/js/parse/*.js",
+    "./core/*": "./src/js/core/*.js",
+    "./render/*": "./src/js/render/*.js"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node tests/render-test.js"
+  },
+  "keywords": [
+    "crystallography",
+    "sc-xrd",
+    "cryo-em",
+    "svg",
+    "molecule",
+    "mercury",
+    "pymol"
+  ],
+  "devDependencies": {
+    "three": "^0.182.0",
+    "vite": "^7.3.0"
+  },
+  "peerDependencies": {
+    "three": ">=0.160.0"
+  }
+}

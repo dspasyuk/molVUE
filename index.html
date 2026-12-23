@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>molVUE — SVG structure drawing for SC-XRD &amp; cryo-EM</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="/src/css/style.css">
+</head>
+<body>
+    <!-- Icon sprite for the panel card headers (stroke icons, referenced via <use>) -->
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+        <defs>
+            <symbol id="ic-structure" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></symbol>
+            <symbol id="ic-representation" viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></symbol>
+            <symbol id="ic-atoms" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="8" r="2.5"/><circle cx="10" cy="18" r="2.5"/><line x1="8.4" y1="6.3" x2="15.6" y2="7.7"/><line x1="6.6" y1="8.4" x2="9.4" y2="15.6"/><line x1="16.2" y1="10.2" x2="11.8" y2="15.8"/></symbol>
+            <symbol id="ic-bonds" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
+            <symbol id="ic-ellipsoids" viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="9" ry="4.5" transform="rotate(-25 12 12)"/><circle cx="12" cy="12" r="1.6"/></symbol>
+            <symbol id="ic-cartoon" viewBox="0 0 24 24"><path d="M2 15c3.5-7 7-7 10-3s6.5 4 10-3"/><path d="M2 19c3.5-7 7-7 10-3s6.5 4 10-3" opacity="0.45"/></symbol>
+            <symbol id="ic-figure" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></symbol>
+            <symbol id="ic-packing" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></symbol>
+            <symbol id="ic-selection" viewBox="0 0 24 24"><path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/></symbol>
+            <symbol id="ic-export" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></symbol>
+            <symbol id="ic-light" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><line x1="12" y1="2" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="22"/><line x1="4.93" y1="4.93" x2="7.05" y2="7.05"/><line x1="16.95" y1="16.95" x2="19.07" y2="19.07"/><line x1="2" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="22" y2="12"/><line x1="4.93" y1="19.07" x2="7.05" y2="16.95"/><line x1="16.95" y1="7.05" x2="19.07" y2="4.93"/></symbol>
+            <symbol id="ic-chev" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></symbol>
+            <symbol id="ic-label" viewBox="0 0 24 24"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.83z"/><line x1="7" y1="7" x2="7.01" y2="7"/></symbol>
+            <symbol id="ic-colours" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="7.6" r="1.3"/><circle cx="8.2" cy="10.6" r="1.3"/><circle cx="15.8" cy="10.6" r="1.3"/><circle cx="9.6" cy="15.4" r="1.3"/><circle cx="14.4" cy="15.4" r="1.3"/></symbol>
+        </defs>
+    </svg>
+
+    <header>
+        <!-- Menu bar (WebXTL style) -->
+        <nav id="menubar">
+            <h1 class="brand">mol<span>VUE</span></h1>
+            <ul class="menu" id="menu">
+                <li class="mi">
+                    <button class="mi-title" type="button">File</button>
+                    <ul class="dropdown">
+                        <li><button type="button" data-action="open">Open…</button></li>
+                        <li class="sep"></li>
+                        <li><button type="button" data-action="download-svg">Export SVG…</button></li>
+                        <li><button type="button" data-action="download-png">Export PNG…</button></li>
+                    </ul>
+                </li>
+                <li class="mi">
+                    <button class="mi-title" type="button">View</button>
+                    <ul class="dropdown">
+                        <li><button type="button" data-action="tb-cell">Toggle unit cell</button></li>
+                        <li><button type="button" data-action="tb-labels">Cycle atom labels</button></li>
+                        <li><button type="button" data-action="tb-numbers">Atom numbers (CIF labels)</button></li>
+                        <li><button type="button" data-action="tb-adp">Ellipsoid overlay</button></li>
+                        <li><button type="button" data-action="tb-sym">Symmetry elements</button></li>
+                        <li><button type="button" data-action="tb-contacts">Dashed contacts</button></li>
+                        <li class="sep"></li>
+                        <li><button type="button" data-action="tb-ortho">Perspective / orthographic</button></li>
+                        <li><button type="button" data-action="tb-reset">Reset view</button></li>
+                    </ul>
+                </li>
+                <li class="mi">
+                    <button class="mi-title" type="button">Selection</button>
+                    <ul class="dropdown">
+                        <li class="menu-heading" id="sel-menu-heading">Select element</li>
+                        <li id="sel-menu-elements"></li>
+                        <li class="sep"></li>
+                        <li><button type="button" data-action="sel-hide">Hide selection</button></li>
+                        <li><button type="button" data-action="sel-element">Hide element of selection</button></li>
+                        <li><button type="button" data-action="sel-isolate">Hide all except selection</button></li>
+                        <li class="sep"></li>
+                        <li><button type="button" data-action="sel-show">Show all atoms</button></li>
+                        <li><button type="button" data-action="sel-clear">Clear selection</button></li>
+                    </ul>
+                </li>
+                <li class="mi">
+                    <button class="mi-title" type="button">Help</button>
+                    <ul class="dropdown">
+                        <li><button type="button" data-action="about">About molVUE</button></li>
+                    </ul>
+                </li>
+            </ul>
+        </nav>
+
+        <!-- Toolbar strip (WebXTL style) -->
+        <div id="toolbar">
+            <button id="tool-open" type="button" title="Open structure (CIF / PDB)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+            </button>
+            <button id="tool-svg" type="button" title="Export SVG">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            </button>
+            <button id="tool-png" type="button" title="Export PNG">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+            </button>
+            <span class="vr"></span>
+            <button id="tb-cell" type="button" title="Unit cell">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+            </button>
+            <button id="tb-labels" type="button" title="Atom labels: none → element symbols → CIF labels">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.83z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
+            </button>
+            <button id="tb-numbers" type="button" title="Atom numbers (deposited CIF labels: C1, O2…)">
+                <svg viewBox="0 0 24 24"><text x="8" y="18" font-size="15" font-weight="700" fill="currentColor" stroke="none" text-anchor="middle" font-family="Segoe UI, system-ui, sans-serif">C</text><text x="17.5" y="18" font-size="10" font-weight="700" fill="currentColor" stroke="none" text-anchor="middle" font-family="Segoe UI, system-ui, sans-serif">1</text></svg>
+            </button>
+            <button id="tb-adp" type="button" title="Thermal ellipsoids (ADPs)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9" stroke-dasharray="42 14"/><circle cx="12" cy="12" r="3.5"/></svg>
+            </button>
+            <button id="tb-sym" type="button" title="Symmetry elements (axes, inversion centres, planes)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 3 20 18 4 18"/><circle cx="17.5" cy="17.5" r="4"/></svg>
+            </button>
+            <button id="tb-contacts" type="button" title="Dashed symmetry contacts">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="3" y1="12" x2="21" y2="12" stroke-dasharray="4 4"/><circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none"/></svg>
+            </button>
+            <span class="vr"></span>
+            <button id="tb-ortho" type="button" title="Orthographic / perspective projection">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+            </button>
+            <button id="tb-reset" type="button" title="Reset view">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+            </button>
+        </div>
+    </header>
+
+    <main>
+        <aside id="panel">
+            <!-- Collapsible cards: only the upload card is open by default;
+                 open/closed choices persist via localStorage (see main.js). -->
+            <details class="card" data-card="structure" open>
+                <summary>
+                    <svg class="ic" aria-hidden="true"><use href="#ic-structure"/></svg>
+                    <span class="card-title">Structure</span>
+                    <svg class="chev" aria-hidden="true"><use href="#ic-chev"/></svg>
+                </summary>
+                <div class="card-body">
+                    <div id="dropzone">
+                        <input type="file" id="file" accept=".cif,.mcif,.pdb,.ent" hidden>
+                        <label for="file" class="dz-label">Drop CIF / PDB here or <span class="link">browse…</span></label>
+                    </div>
+                </div>
+            </details>
+
+            <details class="card" data-card="representation">
+                <summary>
+                    <svg class="ic" aria-hidden="true"><use href="#ic-representation"/></svg>
+                    <span class="card-title">Representation</span>
+                    <svg class="chev" aria-hidden="true"><use href="#ic-chev"/></svg>
+                </summary>
+                <div class="card-body">
+                    <select id="representation">
+                        <option value="ballstick">Ball &amp; stick</option>
+                        <option value="sticks">Sticks</option>
+                        <option value="wire">Wireframe</option>
+                        <option value="spacefill">Space fill</option>
+                        <option value="ribbon">Ribbon (cartoon)</option>
+                        <option value="ortep" selected>Thermal ellipsoids</option>
+                        <option value="points">Points</option>
+                    </select>
+
+                    <label class="row"><input type="checkbox" id="showHydrogens" checked> Hydrogens</label>
+                    <label class="row"><input type="checkbox" id="showSymmetry"> Symmetry elements</label>
+                    <label class="row"><input type="checkbox" id="showCell" checked> Unit cell</label>
+                    <label class="row"><input type="checkbox" id="showAxes" checked> Axis triad</label>
+                    <label class="row"><input type="checkbox" id="symmetryBonds" checked> Dashed symmetry contacts</label>
+                </div>
+            </details>
+
+            <details class="card" data-card="colours" open>
+                <summary>
+                    <svg class="ic" aria-hidden="true"><use href="#ic-colours"/></svg>
+                    <span class="card-title">Colours</span>
+                    <svg class="chev" aria-hidden="true"><use href="#ic-chev"/></svg>
+                </summary>
+                <div class="card-body">
+                    <label class="row" title="Element colour scheme for atoms, ellipsoids and split-colour bonds">Scheme
+                        <select id="colorScheme">
+                            <option value="classic">Classic CPK (black C)</option>
+                            <option value="classicVivid">Classic Vivid</option>
+                            <option value="cpk">CPK / Jmol</option>
+                            <option value="vivid">Vivid</option>
+                            <option value="pastel">Pastel</option>
+                            <option value="rainbow">Rainbow (spectrum)</option>
+                            <option value="mono">Monochrome</option>
+                        </select>
+                    </label>
+                    <div class="palette" id="scheme-preview" title="Element colours in the active scheme"></div>
+                    <label class="row" title="Colour of bonds in uniform style (and of the black sticks in classical ORTEP mode: fixed ink)">Bond colour
+                        <input type="color" id="bondColor" value="#888888">
+                    </label>
+                    <label class="row" title="Colour of the ribbon rings on the thermal ellipsoids">Ring colour
+                        <input type="color" id="ringColor" value="#aaaaaa">
+                    </label>
+                    <label class="row" title="Colour of the unit-cell wireframe">Cell colour
+                        <input type="color" id="cellColor" value="#404040">
+                    </label>
+                    <label class="row" title="Colour of the atom labels (3D viewer and SVG export)">Label colour
+                        <input type="color" id="labelColor" value="#000000">
+                    </label>
+
+                    <div id="cartoon-section">
+                        <div class="section-title">Cartoon (ribbon)</div>
+                        <label class="row">Style
+                            <select id="cartoonStyle">
+                                <option value="cartoon" selected>cartoon</option>
+                                <option value="ribbon">ribbon</option>
+                                <option value="carty">carty (cylindrical)</option>
+                                <option value="trace">trace</option>
+                            </select>
+                        </label>
+                        <label class="row">Palette
+                            <select id="ribbonColorMode">
+                                <option value="chain">by chain (RCSB-style)</option>
+                                <option value="rainbow" selected>spectrum (rainbow)</option>
+                                <option value="ss">secondary structure</option>
+                                <option value="uniform">monochrome</option>
+                            </select>
+                        </label>
+                        <div class="palette" id="palette-preview" title="Active colour palette"></div>
+                        <label class="row" id="row-ribbon-color">Colour
+                            <input type="color" id="ribbonColor" value="#a6a6a6">
+                        </label>
+                        <label class="row" title="Thickness multiplier for all cartoon elements">Thickness (all)
+                            <input type="range" id="cartoonScale" min="0.3" max="2.5" step="0.05" value="1.2">
+                        </label>
+                        <label class="row" title="Alpha-helix coil size">Helix size
+                            <input type="range" id="helixScale" min="0.3" max="2.5" step="0.05" value="1.2">
+                        </label>
+                        <label class="row" title="Beta-strand width (arrowheads follow)">Strand size
+                            <input type="range" id="strandScale" min="0.3" max="2.5" step="0.05" value="1.2">
+                        </label>
+                        <label class="row" title="Loop / coil tube thickness">Loop size
+                            <input type="range" id="loopScale" min="0.3" max="2.5" step="0.05" value="1.2">
+                        </label>
+                        <label class="row" title="Nucleic-acid backbone tube radius">DNA/RNA tube
+                            <input type="range" id="dnaScale" min="0.3" max="2.5" step="0.05" value="1.2">
+                        </label>
+                    </div>
+                </div>
+            </details>
+
+            <details class="card" data-card="labels" open>
+                <summary>
+                    <svg class="ic" aria-hidden="true"><use href="#ic-label"/></svg>
+                    <span class="card-title">Labels</span>
+                    <svg class="chev" aria-hidden="true"><use href="#ic-chev"/></svg>
+                </summary>
+                <div class="card-body">
+                    <label class="row">Show
+                        <select id="showLabels">
+                            <option value="none">none</option>
+                            <option value="element">element symbols</option>
+                            <option value="cif" selected>atom labels (C1, O2…)</option>
+                        </select>
+                    </label>
+                    <label class="row">Label size
+                        <input type="range" id="labelSize" min="6" max="22" step="1" value="11">
+                    </label>
+                    <label class="row" title="Gap between an atom and its label, in pixels">Label distance
+                        <input type="range" id="labelDistance" min="0" max="40" step="1" value="4">
+                    </label>
+                    <label class="row" title="Greedily move labels to avoid atoms, bonds and each other. Off: labels sit at a fixed offset from their atom.">Optimize placement
+                        <input type="checkbox" id="labelOptimize" checked>
+                    </label>
+                    <label class="row" title="Don't draw labels on hydrogen atoms">Hide H labels
+                        <input type="checkbox" id="hideHydrogenLabels">
+                    </label>
+                </div>
+            </details>
+
+            <details class="card" data-card="lighting">
+                <summary>
+                    <svg class="ic" aria-hidden="true"><use href="#ic-light"/></svg>
+                    <span class="card-title">Lighting</span>
+                    <svg class="chev" aria-hidden="true"><use href="#ic-chev"/></svg>
+                </summary>
+                <div class="card-body">
+                    <label class="row" title="Ambient fill — lifts everything uniformly">Ambient
+                        <input type="range" id="ambientIntensity" min="0" max="1.5" step="0.05" value="0.45">
+                    </label>
+                    <label class="row" title="Key light from (10,10,10)">Key light
+                        <input type="range" id="keyIntensity" min="0" max="1.5" step="0.05" value="0.55">
+                    </label>
+                    <label class="row" title="Fill light from the opposite side — lifts the shadow side">Fill light
+                        <input type="range" id="fillIntensity" min="0" max="1" step="0.05" value="0.2">
+                    </label>
+                    <label class="row"><input type="checkbox" id="spotEnabled" checked> Spotlight</label>
+                    <label class="row" title="Spotlight brightness">Spot intensity
+                        <input type="range" id="spotIntensity" min="0" max="2.5" step="0.05" value="1.0">
+                    </label>
+                    <label class="row" title="Spotlight cone half-angle">Spot cone
+                        <input type="range" id="spotAngle" min="10" max="80" step="1" value="35">
+                    </label>
+                    <label class="row" title="0 = hard edge, 1 = fully soft">Spot softness
+                        <input type="range" id="spotPenumbra" min="0" max="1" step="0.05" value="1.0">
+                    </label>
+                    <label class="row" title="On: the spotlight rides with the camera. Off: fixed at (15,15,15), aimed at the origin.">Follow camera
+                        <input type="checkbox" id="spotFollowCamera" checked>
+                    </label>
+                </div>
+            </details>
+
+            <details class="card" data-card="atoms">
+                <summary>
+                    <svg class="ic" aria-hidden="true"><use href="#ic-atoms"/></svg>
+                    <span class="card-title">Atoms</span>
+                    <svg class="chev" aria-hidden="true"><use href="#ic-chev"/></svg>
+                </summary>
+                <div class="card-body">
+                    <label class="row">Radius mode
+                        <select id="radiusMode">
+                            <option value="uniform">uniform (WebXTL)</option>
+                            <option value="covalent">per-element</option>
+                        </select>
+                    </label>
+                    <label class="row">Atom size
+                        <input type="range" id="atomScale" min="0.10" max="0.80" step="0.01" value="0.30">
+                    </label>
+                    <label class="row">H size
+                        <input type="range" id="hScale" min="0.2" max="1.2" step="0.05" value="0.6">
+                    </label>
+                    <label class="row">All radii ×
+                        <input type="range" id="radiusScale" min="0.4" max="2.5" step="0.05" value="1.0">
+                    </label>
+                    <label class="row">Depth shading
+                        <input type="range" id="depthShade" min="0" max="1" step="0.05" value="0.45">
+                    </label>
+                </div>
+            </details>
+
+            <details class="card" data-card="bonds">
+                <summary>
+                    <svg class="ic" aria-hidden="true"><use href="#ic-bonds"/></svg>
+                    <span class="card-title">Bonds</span>
+                    <svg class="chev" aria-hidden="true"><use href="#ic-chev"/></svg>
+                </summary>
+                <div class="card-body">
+                    <label class="row">Detection
+                        <select id="bondMode">
+                            <option value="covalent">covalent radii</option>
+                            <option value="distance">distance (WebXTL)</option>
+                        </select>
+                    </label>
+                    <div class="row-grid" id="bond-thresholds">
+                        <label>organic Å <input type="number" id="nonMetalThreshold" min="1.0" max="3.0" step="0.05" value="1.9"></label>
+                        <label>metal Å <input type="number" id="metalThreshold" min="1.0" max="4.0" step="0.05" value="2.5"></label>
+                    </div>
+                    <label class="row">Style
+                        <select id="bondStyle">
+                            <option value="split">split colour</option>
+                            <option value="uniform">uniform</option>
+                        </select>
+                    </label>
+                    <label class="row">Bond width
+                        <input type="range" id="bondWidth" min="0.02" max="0.5" step="0.01" value="0.10">
+                    </label>
+                </div>
+            </details>
+
+            <details class="card" data-card="ellipsoids">
+                <summary>
+                    <svg class="ic" aria-hidden="true"><use href="#ic-ellipsoids"/></svg>
+                    <span class="card-title">Ellipsoids</span>
+                    <svg class="chev" aria-hidden="true"><use href="#ic-chev"/></svg>
+                </summary>
+                <div class="card-body">
+                    <label class="row">Probability
+                        <select id="ellipsoidProb">
+                            <option value="30">30%</option>
+                            <option value="50" selected>50%</option>
+                            <option value="70">70%</option>
+                        </select>
+                    </label>
+                    <label class="row">Opacity
+                        <input type="range" id="ellipsoidOpacity" min="0.05" max="1" step="0.05" value="1">
+                    </label>
+                    <label class="row"><input type="checkbox" id="ellipsoidOutline" checked> Outline</label>
+                    <label class="row" title="Classical ORTEP line-art look: hatched, outlined ellipsoids instead of solid shells with ribbon rings"><input type="checkbox" id="ortepStyle"> Classical ORTEP style</label>
+                </div>
+            </details>
+
+            <details class="card" data-card="figure">
+                <summary>
+                    <svg class="ic" aria-hidden="true"><use href="#ic-figure"/></svg>
+                    <span class="card-title">Figure</span>
+                    <svg class="chev" aria-hidden="true"><use href="#ic-chev"/></svg>
+                </summary>
+                <div class="card-body">
+                    <label class="row">Projection
+                        <select id="projection">
+                            <option value="perspective">perspective</option>
+                            <option value="orthographic">orthographic</option>
+                        </select>
+                    </label>
+                    <label class="row">Background
+                        <select id="background">
+                            <option value="#ffffff">white</option>
+                            <option value="none">transparent</option>
+                        </select>
+                    </label>
+                </div>
+            </details>
+
+            <details class="card" data-card="packing">
+                <summary>
+                    <svg class="ic" aria-hidden="true"><use href="#ic-packing"/></svg>
+                    <span class="card-title">Packing view</span>
+                    <svg class="chev" aria-hidden="true"><use href="#ic-chev"/></svg>
+                </summary>
+                <div class="card-body">
+                    <div class="row-grid">
+                        <label>na <input type="number" id="sc-a" min="0" max="4" value="0"></label>
+                        <label>nb <input type="number" id="sc-b" min="0" max="4" value="0"></label>
+                        <label>nc <input type="number" id="sc-c" min="0" max="4" value="0"></label>
+                    </div>
+                    <label class="row"><input type="checkbox" id="clip" checked> Clip to cell boundary</label>
+                </div>
+            </details>
+
+            <details class="card" data-card="selection">
+                <summary>
+                    <svg class="ic" aria-hidden="true"><use href="#ic-selection"/></svg>
+                    <span class="card-title">Selection</span>
+                    <svg class="chev" aria-hidden="true"><use href="#ic-chev"/></svg>
+                </summary>
+                <div class="card-body">
+                    <div id="sel-info">Click to select · Shift/Ctrl+click to toggle · Shift+drag to box-select</div>
+                    <label class="row">Select element
+                        <select id="sel-element-menu">
+                            <option value="">— choose —</option>
+                        </select>
+                    </label>
+                    <div class="btn-row">
+                        <button id="sel-hide" class="small">Hide</button>
+                        <button id="sel-element" class="small">Hide element</button>
+                        <button id="sel-isolate" class="small">Isolate</button>
+                        <button id="sel-show" class="small">Show all</button>
+                        <button id="sel-clear" class="small">Clear</button>
+                    </div>
+                </div>
+            </details>
+
+            <details class="card" data-card="export">
+                <summary>
+                    <svg class="ic" aria-hidden="true"><use href="#ic-export"/></svg>
+                    <span class="card-title">Export</span>
+                    <svg class="chev" aria-hidden="true"><use href="#ic-chev"/></svg>
+                </summary>
+                <div class="card-body">
+                    <div class="btn-row">
+                        <button id="reset-view">Reset view</button>
+                        <button id="download-svg" class="primary">SVG</button>
+                        <button id="download-png" title="174 mm wide at 600 DPI (≈4110 px), with 600-DPI print metadata">PNG 600 DPI</button>
+                        <button id="download-png-900" title="174 mm wide at 900 DPI (≈6165 px), with 900-DPI print metadata">PNG 900 DPI</button>
+                    </div>
+                    <p class="hint">Drag to rotate · right-drag to pan · scroll to zoom · click atom to select · Shift+drag to box-select</p>
+                </div>
+            </details>
+        </aside>
+
+        <div id="resizer" title="Drag to resize the panel"></div>
+
+        <div id="viewer"></div>
+    </main>
+
+    <!-- Status bar: structure summary (space group, cell, atom count) -->
+    <footer id="statusbar">
+        <div id="info"></div>
+    </footer>
+
+    <script type="module" src="/src/main.js"></script>
+</body>
+</html>
