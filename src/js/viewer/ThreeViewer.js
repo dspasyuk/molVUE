@@ -13,6 +13,10 @@
 //   - thermal ellipsoids: opaque coloured ellipsoids with white ribbon
 //     rings (WebXTL's "ribbons"), from the ADP tensor eigen-decomposition
 //   - sprite labels, unit-cell wireframe, a/b/c axis triad
+//   - turntable spin: live rotation of the model about X / Y / Z through its
+//     centre of mass (speed + direction controllable), plus a frame-accurate
+//     capture mode that drives the spin angle explicitly — the basis of the
+//     loop-animation video export
 //
 // Structure expansion / clipping / bond detection are shared with the SVG
 // pipeline (SceneBuilder helpers), so 3D and SVG figures stay consistent.
@@ -22,11 +26,12 @@ import { TrackballControls } from 'three/examples/jsm/controls/TrackballControls
 
 import { Crystal } from '../core/Crystal.js';
 import { BondDetector } from '../core/BondDetector.js';
-import { schemeColor, rainbowColor } from '../core/ElementData.js';
+import { schemeColor, rainbowColor, atomicMass } from '../core/ElementData.js';
 import { SymmetryAnalyzer, axisLabel } from '../core/SymmetryAnalyzer.js';
 import { SceneBuilder, sphereRadius } from '../render/SceneBuilder.js';
 import { buildRibbon, buildNucleic } from '../render/Ribbon.js';
 import { eigenSymmetric3x3, PROBABILITY_FACTOR } from '../core/Eigen.js';
+import { residueOneLetter } from '../core/ResidueData.js';
 
 const DEFAULTS = {
     representation: 'ortep',
@@ -53,8 +58,9 @@ const DEFAULTS = {
     labelSize: 14,
     labelColor: '#000000',
     labelDistance: 4,
-    labelOptimize: true,
+    labelOptimize: false,
     hideHydrogenLabels: false,
+    hideLabelsOn: 'none',     // none | selected | all — label-hiding scope
     showCell: false,
     cellColor: '#404040',
     showAxes: true,
@@ -84,6 +90,21 @@ const DEFAULTS = {
 
 // Colour used to highlight selected atoms.
 const HIGHLIGHT = '#ff7f0e';
+
+// Residue identity key (chain + sequence number + copy: symmetry op /
+// lattice translation) for fragment selection and recolouring — replicas of
+// one chain are distinct residues in a packing view. Nucleic cartoon quads
+// carry the same fields.
+const residueKey = (chain, resSeq, sym) =>
+    `${chain || ''}:${resSeq}:${sym || 0}`;
+
+// Missing residues (gaps in the deposited numbering) tolerated inside one
+// secondary-structure fragment — a helix with unresolved turns is still one
+// fragment, but two separate helices never merge.
+const FRAG_GAP = 4;
+
+// Turntable spin axes (world-space, through the model's centre of mass).
+const SPIN_AXES = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
 
 // Classical ORTEP figures and the black-carbon publication schemes draw plain
 // black sticks; a user-picked bond colour always wins over the scheme default.
@@ -174,6 +195,34 @@ export class ThreeViewer {
         this._labelSprites = [];
         this._animating = false;
 
+        // --- turntable spin (model rotation animation) -----------------------
+        // Rotates the model group — not the camera — about a world axis through
+        // the model's centre of mass (the pivot is kept pinned to the origin by
+        // _applyCenterPivot): lights sweep across the rotating structure, and
+        // labels / cell / symmetry elements stay rigidly attached to the model.
+        // Two modes share one orientation state:
+        //   live      (enabled)    — the animation loop advances the angle by
+        //                             wall-clock dt (preview, WebM recording)
+        //   capturing (capturing)  — setSpinAngle() is driven explicitly per
+        //                             frame (frame-accurate GIF recording)
+        this._spin = {
+            enabled: false,
+            capturing: false,
+            axis: 'y',          // 'x' | 'y' | 'z'
+            speed: 60,          // degrees per second (live mode)
+            direction: 1,       // +1 / -1
+            angle: 0,           // accumulated rotation, radians
+            base: null,         // group quaternion at angle 0 (spin start)
+            lastT: 0,
+        };
+        this._spinQuat = new THREE.Quaternion();
+        this._spinAxisVec = new THREE.Vector3();
+
+        // Model centre (group-local coordinates) — the centre of mass, and the
+        // pivot every rotation is applied about. See _applyCenterPivot().
+        this._modelCenter = null;
+        this._pivotTmp = new THREE.Vector3();
+
         // Label re-layout bookkeeping: while the camera moves (including the
         // damping tail) re-place labels at most every ~80 ms; when it settles,
         // one final layout runs. This keeps rotation smooth even when there
@@ -187,6 +236,7 @@ export class ThreeViewer {
         // preserved across style changes and camera moves.
         this._hidden = new Set();      // hidden atom keys
         this._selected = new Set();    // selected atom keys
+        this._colorOverrides = new Map(); // atom key → custom hex (fragment recolour)
         this._pickables = [];          // meshes with userData.picks metadata
         this._currentAtoms = [];       // atoms of the last rebuild
         this._selectionCallback = null;
@@ -213,6 +263,7 @@ export class ThreeViewer {
         if (structure !== this.structure) {
             this._hidden.clear();
             this._selected.clear();
+            this._colorOverrides.clear();
         }
         this.structure = structure;
         this._applyLighting();
@@ -355,8 +406,116 @@ export class ThreeViewer {
         });
     }
 
+    // --- turntable spin / rotation animation ------------------------------------
+
+    /**
+     * Start a live spin of the model about a world axis. The animation loop
+     * advances the angle by wall-clock dt, so one full turn takes exactly
+     * 360/speed seconds regardless of the frame rate. Angle 0 is the model's
+     * orientation at the moment of the call.
+     *
+     * @param {Object} opts { axis: 'x'|'y'|'z', speed: deg/s, direction: +1|-1 }
+     */
+    startSpin({ axis = 'y', speed = 60, direction = 1 } = {}) {
+        const s = this._spin;
+        s.axis = SPIN_AXES[axis] ? axis : 'y';
+        s.speed = speed;
+        s.direction = direction < 0 ? -1 : 1;
+        s.angle = 0;
+        s.base = this.group.quaternion.clone();
+        s.enabled = true;
+        s.capturing = false;
+        s.lastT = performance.now();
+        return this;
+    }
+
+    /** Stop a live spin (the model keeps its current orientation). */
+    stopSpin() {
+        this._spin.enabled = false;
+        return this;
+    }
+
+    /** True while a live spin is running. */
+    isSpinning() { return this._spin.enabled; }
+
+    /**
+     * Begin a frame-accurate spin capture (GIF export): angle 0 is the model's
+     * current orientation and the live loop will NOT advance the angle — the
+     * caller drives it with setSpinAngle() and renders with renderFrame().
+     */
+    beginSpinCapture(axis = 'y', direction = 1) {
+        const s = this._spin;
+        s.axis = SPIN_AXES[axis] ? axis : 'y';
+        s.direction = direction < 0 ? -1 : 1;
+        s.angle = 0;
+        s.base = this.group.quaternion.clone();
+        s.enabled = false;
+        s.capturing = true;
+        return this;
+    }
+
+    /**
+     * Set the absolute spin angle (radians) about the capture axis, measured
+     * from the orientation captured by beginSpinCapture()/startSpin().
+     */
+    setSpinAngle(rad) {
+        const s = this._spin;
+        if (!s.base) return;
+        s.angle = rad;
+        const a = SPIN_AXES[s.axis] || SPIN_AXES.y;
+        this._spinAxisVec.set(a[0], a[1], a[2]);
+        this._spinQuat.setFromAxisAngle(this._spinAxisVec, rad);
+        // World-axis rotation: q = qAxis · qBase (the group's parent is the
+        // scene, so the parent frame is the world frame).
+        this.group.quaternion.copy(this._spinQuat).multiply(s.base);
+        // Keep the centre of mass pinned to the world origin — without this
+        // the model would orbit the view centre instead of spinning in place.
+        this._applyCenterPivot();
+    }
+
+    /**
+     * Pin the model's centre (this._modelCenter, group-local coordinates) to
+     * the world origin whatever the group orientation. The group transform is
+     * world = position + R·p, so mapping centre C → 0 requires
+     * position = −R·C. rebuild() calls this when centring the assembly; the
+     * spin calls it after every orientation change so the turntable rotates
+     * about the centre of mass.
+     */
+    _applyCenterPivot() {
+        const c = this._modelCenter;
+        if (!c) { this.group.position.set(0, 0, 0); return; }
+        this._pivotTmp.copy(c).applyQuaternion(this.group.quaternion);
+        this.group.position.copy(this._pivotTmp).negate();
+    }
+
+    /** End a spin capture; the model returns to the captured (angle-0) pose. */
+    endSpinCapture() {
+        const s = this._spin;
+        s.capturing = false;
+        if (s.base) this.group.quaternion.copy(s.base);
+        s.base = null;
+        s.angle = 0;
+        // Re-pin the centre: the group position still reflects the last
+        // capture angle's pivot compensation.
+        this._applyCenterPivot();
+        return this;
+    }
+
+    /** Render one frame synchronously (for capture pipelines). */
+    renderFrame() {
+        this.renderer.render(this.scene, this.camera);
+        return this;
+    }
+
     /** Reset the camera to the default orientation and re-frame. */
     resetView() {
+        // A reset restores the whole default view — including the model's
+        // orientation, so any running spin is stopped and unwound.
+        this.stopSpin();
+        this._spin.base = null;
+        this._spin.angle = 0;
+        this.group.quaternion.identity();
+        this._applyCenterPivot();
         this.camera.position.set(0, 0, 1);
         // TrackballControls mutates camera.up while rotating; restore it so the
         // reset view is not rolled.
@@ -446,6 +605,131 @@ export class ThreeViewer {
             this._currentAtoms.filter(a => a.element === el).map(a => this._atomKey(a)));
         this.rebuild();
         this._emitSelection();
+        return this;
+    }
+
+    // --- fragment selection (protein / nucleic cartoon) -------------------------
+
+    /**
+     * Residues of the visible atoms grouped per chain *copy* (chain + symTag),
+     * in residue order, each with its ss class and atom keys. Replicas of one
+     * chain in a packing view share resSeq but are distinct fragments, and
+     * ss-run expansion must never walk from one copy into another.
+     */
+    _residueGroups() {
+        const groups = new Map();   // chain|symTag → residue list
+        for (const a of this._currentAtoms) {
+            if (a.resSeq === undefined || a.resSeq === null) continue;
+            const gk = `${a.chain || ''}|${a.symTag || 0}`;
+            let list = groups.get(gk);
+            if (!list) groups.set(gk, list = []);
+            let r = list.find(x => x.resSeq === a.resSeq);
+            if (!r) {
+                r = { resSeq: a.resSeq, ss: a.ss || 'c',
+                      resName: a.resName || '', keys: [] };
+                list.push(r);
+            }
+            r.keys.push(this._atomKey(a));
+        }
+        for (const list of groups.values())
+            list.sort((p, q) => p.resSeq - q.resSeq);
+        return groups;
+    }
+
+    /**
+     * Atom keys of the fragment at (chain, resSeq): the contiguous run of the
+     * same secondary-structure class (helix / strand) around the residue, or
+     * the single residue when it is coil. Numbering gaps up to FRAG_GAP
+     * (missing density) stay inside one fragment.
+     */
+    _fragmentAtomKeys(chain, resSeq, sym) {
+        const list = this._residueGroups().get(`${chain || ''}|${sym || 0}`);
+        if (!list) return [];
+        const i = list.findIndex(r => r.resSeq === resSeq);
+        if (i < 0) return [];
+        const r = list[i];
+        if (r.ss !== 'h' && r.ss !== 'e') return r.keys.slice();
+        let lo = i, hi = i;
+        while (lo > 0 && list[lo - 1].ss === r.ss &&
+               list[lo].resSeq - list[lo - 1].resSeq <= FRAG_GAP) lo--;
+        while (hi + 1 < list.length && list[hi + 1].ss === r.ss &&
+               list[hi + 1].resSeq - list[hi].resSeq <= FRAG_GAP) hi++;
+        const keys = [];
+        for (let j = lo; j <= hi; j++) keys.push(...list[j].keys);
+        return keys;
+    }
+
+    /**
+     * The current selection grouped into fragments — contiguous same-ss runs
+     * per chain — each with its one-letter sequence, for the Selection card.
+     * @returns {Array<{chain:string, ss:string, from:number, to:number,
+     *                  count:number, seq:string}>}
+     */
+    getSelectionFragments() {
+        const res = new Map();   // chain|symTag → Map(resSeq → {ss, resName})
+        for (const a of this.getSelectedAtoms()) {
+            if (a.resSeq === undefined || a.resSeq === null) continue;
+            // Per chain copy: the same residue number in two lattice copies
+            // is two fragments, not one.
+            const gk = `${a.chain || ''}|${a.symTag || 0}`;
+            let m = res.get(gk);
+            if (!m) res.set(gk, m = new Map());
+            if (!m.has(a.resSeq))
+                m.set(a.resSeq, { ss: a.ss || 'c', resName: a.resName || '' });
+        }
+        const frags = [];
+        for (const [gk, m] of res) {
+            const ch = gk.slice(0, gk.indexOf('|'));
+            let cur = null;
+            for (const seq of [...m.keys()].sort((p, q) => p - q)) {
+                const r = m.get(seq);
+                if (cur && cur.ss === r.ss && seq - cur.to <= FRAG_GAP) {
+                    cur.to = seq;
+                    cur.count++;
+                    cur.seq += residueOneLetter(r.resName);
+                } else {
+                    cur = {
+                        chain: ch, ss: r.ss, from: seq, to: seq, count: 1,
+                        seq: residueOneLetter(r.resName),
+                    };
+                    frags.push(cur);
+                }
+            }
+        }
+        return frags;
+    }
+
+    /**
+     * Effective current colour of the selection: a custom override when one
+     * was applied to any selected atom, else the scheme colour of the first
+     * selected atom. Pre-fills the sequence strip's colour swatch so "Apply"
+     * never repaints with a stale default.
+     */
+    getSelectionColor() {
+        const atoms = this.getSelectedAtoms();
+        if (!atoms.length) return null;
+        for (const a of atoms) {
+            const ov = this._colorOverrides.get(this._atomKey(a));
+            if (ov) return ov;
+        }
+        return this._baseColor ? this._baseColor(atoms[0]) : null;
+    }
+
+    /**
+     * Custom colour for every selected atom (persists across rebuilds and
+     * representations); returns the number of atoms coloured.
+     */
+    applyColorToSelection(color) {
+        const atoms = this.getSelectedAtoms();
+        for (const a of atoms) this._colorOverrides.set(this._atomKey(a), color);
+        this.rebuild();
+        return atoms.length;
+    }
+
+    /** Drop all custom colours. */
+    resetColorOverrides() {
+        this._colorOverrides.clear();
+        this.rebuild();
         return this;
     }
 
@@ -561,7 +845,9 @@ export class ThreeViewer {
         }
         this._currentAtoms = atoms;
 
-        // 3. centre the assembly (WebXTL: group.position = -bbox centre)
+        // 3. centre the assembly on its centre of mass (mass-weighted over the
+        //    visible atoms; bounding-box centre when no masses are known). The
+        //    same point is the turntable-spin pivot — see _applyCenterPivot().
         let min = [Infinity, Infinity, Infinity];
         let max = [-Infinity, -Infinity, -Infinity];
         for (const a of atoms) {
@@ -581,10 +867,27 @@ export class ThreeViewer {
                         }
                     }
         }
-        const center = atoms.length || hasCell
-            ? [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2]
-            : [0, 0, 0];
-        this.group.position.set(-center[0], -center[1], -center[2]);
+        let center = null;
+        if (atoms.length) {
+            let mass = 0;
+            const com = [0, 0, 0];
+            for (const a of atoms) {
+                const w = atomicMass(a.element);
+                if (w <= 0) continue;
+                mass += w;
+                com[0] += w * a.cart[0];
+                com[1] += w * a.cart[1];
+                com[2] += w * a.cart[2];
+            }
+            if (mass > 0) center = [com[0] / mass, com[1] / mass, com[2] / mass];
+        }
+        if (!center) {
+            center = atoms.length || hasCell
+                ? [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2]
+                : [0, 0, 0];
+        }
+        this._modelCenter = new THREE.Vector3(center[0], center[1], center[2]);
+        this._applyCenterPivot();
 
         let radius = 0;
         for (const a of atoms) {
@@ -604,12 +907,17 @@ export class ThreeViewer {
         // Per-atom colour resolver: the 'rainbow' scheme sweeps the spectrum
         // along deposition order (srcIndex) — the protein-cartoon convention —
         // while every other scheme is element-based.
-        const atomColor = (() => {
+        const baseColor = (() => {
             if (style.colorScheme !== 'rainbow') return (a) => colorOf(a.element);
             let maxSrc = 0;
             for (const a of atoms) maxSrc = Math.max(maxSrc, a.srcIndex || 0);
             return (a) => rainbowColor(maxSrc > 0 ? (a.srcIndex || 0) / maxSrc : 0);
         })();
+        // Per-atom custom colours (sequence strip → "Apply") win over the
+        // scheme, in every representation.
+        const atomColor = (a) =>
+            this._colorOverrides.get(this._atomKey(a)) || baseColor(a);
+        this._baseColor = baseColor;   // for getSelectionColor()
 
         const isOrtep = style.representation === 'ortep';
         const isRibbon = style.representation === 'ribbon';
@@ -677,7 +985,7 @@ export class ThreeViewer {
         // Frame first: the placement pass inside _buildLabels then runs with
         // the final camera (framing afterwards would waste a full pass).
         this._frameCamera(radius);
-        if (style.showLabels !== 'none') {
+        if (style.showLabels !== 'none' && style.hideLabelsOn !== 'all') {
             this._buildLabels(atoms, style);
         }
     }
@@ -1081,6 +1389,10 @@ export class ThreeViewer {
         for (const atom of atoms) {
             // Optionally skip hydrogens (same element test as showHydrogens).
             if (style.hideHydrogenLabels && atom.element === 'H') continue;
+            // Scope-based hiding: labels stay off for the selected atoms.
+            // Selection changes rebuild the scene, so this updates live.
+            if (style.hideLabelsOn === 'selected' &&
+                this._selected.has(this._atomKey(atom))) continue;
             const text = style.showLabels === 'cif'
                 ? (atom.label || atom.element || '')
                 : atom.element;
@@ -1101,6 +1413,24 @@ export class ThreeViewer {
         const quads = buildRibbon(atoms, style)
             .concat(buildNucleic(atoms, style));
         if (!quads.length) return;
+        // Selection highlight and per-residue custom colours override the
+        // scheme. Quads carry the residue they belong to (Ribbon.js tags
+        // every push with chain + resSeq), so the mapping is exact.
+        const selRes = new Set();
+        const ovRes = new Map();
+        for (const a of atoms) {
+            if (a.resSeq === undefined || a.resSeq === null) continue;
+            const key = residueKey(a.chain, a.resSeq, a.symTag);
+            if (this._selected.has(this._atomKey(a))) selRes.add(key);
+            const ov = this._colorOverrides.get(this._atomKey(a));
+            if (ov) ovRes.set(key, ov);
+        }
+        for (const q of quads) {
+            if (q.res === undefined) continue;
+            const key = residueKey(q.chain, q.res, q.sym);
+            if (selRes.has(key)) q.color = HIGHLIGHT;
+            else if (ovRes.has(key)) q.color = ovRes.get(key);
+        }
         // Weld coincident ring vertices so computeVertexNormals() averages
         // across facets — a smooth tube instead of a faceted prism.
         const pos = [], col = [], index = [];
@@ -1137,7 +1467,15 @@ export class ThreeViewer {
             roughness: 0.42,
             metalness: 0.05,
         });
-        this.group.add(new THREE.Mesh(geo, mat));
+        const mesh = new THREE.Mesh(geo, mat);
+        // Cartoon picking: the merged geometry holds exactly two triangles per
+        // quad, in push order, so faceIndex / 2 indexes the residue metadata.
+        const meta = quads.map(q => (q.res === undefined ? null :
+            { res: { chain: q.chain || '', resSeq: q.res, sym: q.sym || 0 } }));
+        mesh.userData.pickFor = (hit) =>
+            meta[Math.floor(hit.faceIndex / 2)] || null;
+        this.group.add(mesh);
+        this._pickables.push(mesh);
     }
 
     // Greedy screen-space label placement: for each atom try candidate
@@ -1451,16 +1789,27 @@ export class ThreeViewer {
         this.scene.updateMatrixWorld(true);
         this._raycaster.setFromCamera(this._mouse, this.camera);
         const hits = this._raycaster.intersectObjects(this._pickables, false);
-        const hit = hits.find(h => h.object.userData.picks);
+        const hit = hits.find(h => h.object.userData.picks || h.object.userData.pickFor);
         if (!hit) { this.clearSelection(); return; }
-        const pick = hit.object.userData.picks[hit.instanceId !== undefined ? hit.instanceId : hit.index];
+        const ud = hit.object.userData;
+        const pick = ud.pickFor ? ud.pickFor(hit)
+            : ud.picks[hit.instanceId !== undefined ? hit.instanceId : hit.index];
         if (!pick) { this.clearSelection(); return; }
+        // Cartoon hits carry a residue identity instead of an atom: the
+        // selection becomes the whole secondary-structure fragment at that
+        // point (or the single coil residue).
+        const keys = pick.res
+            ? this._fragmentAtomKeys(pick.res.chain, pick.res.resSeq, pick.res.sym)
+            : [pick.key];
+        if (!keys.length) { this.clearSelection(); return; }
         if (additive) {
-            if (this._selected.has(pick.key)) this._selected.delete(pick.key);
-            else this._selected.add(pick.key);
+            const all = keys.every(k => this._selected.has(k));
+            for (const k of keys) {
+                if (all) this._selected.delete(k);
+                else this._selected.add(k);
+            }
         } else {
-            this._selected.clear();
-            this._selected.add(pick.key);
+            this._selected = new Set(keys);
         }
         this.rebuild();
         this._emitSelection();
@@ -1610,6 +1959,18 @@ export class ThreeViewer {
         const tick = () => {
             if (!this._animating) return;
             this.controls.update();
+            // Advance a live turntable spin. Wall-clock dt keeps the loop
+            // duration exact even when the frame rate drops (or a background
+            // tab throttles rAF — the dt is clamped so a throttled tab cannot
+            // make the model jump a huge angle in one step).
+            const s = this._spin;
+            if (s.enabled) {
+                const now = performance.now();
+                const dt = Math.min((now - s.lastT) / 1000, 0.25);
+                s.lastT = now;
+                this.setSpinAngle(
+                    s.angle + THREE.MathUtils.degToRad(s.speed * s.direction * dt));
+            }
             // Keep a camera-following spotlight glued to the view, including
             // through the damping tail of a drag.
             if (this._lights.spot.visible) this._updateSpotPosition();

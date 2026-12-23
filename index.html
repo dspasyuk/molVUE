@@ -25,6 +25,7 @@
             <symbol id="ic-chev" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></symbol>
             <symbol id="ic-label" viewBox="0 0 24 24"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.83z"/><line x1="7" y1="7" x2="7.01" y2="7"/></symbol>
             <symbol id="ic-colours" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="7.6" r="1.3"/><circle cx="8.2" cy="10.6" r="1.3"/><circle cx="15.8" cy="10.6" r="1.3"/><circle cx="9.6" cy="15.4" r="1.3"/><circle cx="14.4" cy="15.4" r="1.3"/></symbol>
+            <symbol id="ic-video" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m10 9 5 3-5 3z"/></symbol>
         </defs>
     </svg>
 
@@ -40,6 +41,7 @@
                         <li class="sep"></li>
                         <li><button type="button" data-action="download-svg">Export SVG…</button></li>
                         <li><button type="button" data-action="download-png">Export PNG…</button></li>
+                        <li><button type="button" data-action="open-animation">Export video…</button></li>
                     </ul>
                 </li>
                 <li class="mi">
@@ -81,39 +83,49 @@
 
         <!-- Toolbar strip (WebXTL style) -->
         <div id="toolbar">
-            <button id="tool-open" type="button" title="Open structure (CIF / PDB)">
+            <button id="tool-open" type="button" aria-label="Open structure (CIF / PDB)"
+                     data-tip="Open structure (CIF / PDB)">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
             </button>
-            <button id="tool-svg" type="button" title="Export SVG">
+            <button id="tool-svg" type="button" aria-label="Export SVG" data-tip="Export SVG">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             </button>
-            <button id="tool-png" type="button" title="Export PNG">
+            <button id="tool-png" type="button" aria-label="Export PNG" data-tip="Export PNG">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
             </button>
+            <button id="tool-video" type="button" aria-label="Animation &amp; video export (WebM / GIF)"
+                     data-tip="Animation &amp; video export (WebM / GIF)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m10 9 5 3-5 3z"/></svg>
+            </button>
             <span class="vr"></span>
-            <button id="tb-cell" type="button" title="Unit cell">
+            <button id="tb-cell" type="button" aria-label="Unit cell" data-tip="Unit cell">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
             </button>
-            <button id="tb-labels" type="button" title="Atom labels: none → element symbols → CIF labels">
+            <button id="tb-labels" type="button" aria-label="Atom labels"
+                     data-tip="Atom labels: none → element symbols → CIF labels">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.83z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
             </button>
-            <button id="tb-numbers" type="button" title="Atom numbers (deposited CIF labels: C1, O2…)">
+            <button id="tb-numbers" type="button" aria-label="Atom numbers"
+                     data-tip="Atom numbers (deposited CIF labels: C1, O2…)">
                 <svg viewBox="0 0 24 24"><text x="8" y="18" font-size="15" font-weight="700" fill="currentColor" stroke="none" text-anchor="middle" font-family="Segoe UI, system-ui, sans-serif">C</text><text x="17.5" y="18" font-size="10" font-weight="700" fill="currentColor" stroke="none" text-anchor="middle" font-family="Segoe UI, system-ui, sans-serif">1</text></svg>
             </button>
-            <button id="tb-adp" type="button" title="Thermal ellipsoids (ADPs)">
+            <button id="tb-adp" type="button" aria-label="Thermal ellipsoids" data-tip="Thermal ellipsoids (ADPs)">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9" stroke-dasharray="42 14"/><circle cx="12" cy="12" r="3.5"/></svg>
             </button>
-            <button id="tb-sym" type="button" title="Symmetry elements (axes, inversion centres, planes)">
+            <button id="tb-sym" type="button" aria-label="Symmetry elements"
+                     data-tip="Symmetry elements (axes, inversion centres, planes)">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 3 20 18 4 18"/><circle cx="17.5" cy="17.5" r="4"/></svg>
             </button>
-            <button id="tb-contacts" type="button" title="Dashed symmetry contacts">
+            <button id="tb-contacts" type="button" aria-label="Dashed symmetry contacts"
+                     data-tip="Dashed symmetry contacts">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="3" y1="12" x2="21" y2="12" stroke-dasharray="4 4"/><circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none"/></svg>
             </button>
             <span class="vr"></span>
-            <button id="tb-ortho" type="button" title="Orthographic / perspective projection">
+            <button id="tb-ortho" type="button" aria-label="Orthographic / perspective projection"
+                     data-tip="Orthographic / perspective projection">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
             </button>
-            <button id="tb-reset" type="button" title="Reset view">
+            <button id="tb-reset" type="button" aria-label="Reset view" data-tip="Reset view">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
             </button>
         </div>
@@ -249,6 +261,13 @@
                             <option value="cif" selected>atom labels (C1, O2…)</option>
                         </select>
                     </label>
+                    <label class="row" title="Hide labels on the selected atoms (updates live as the selection changes), or on all atoms">Hide labels on
+                        <select id="hideLabelsOn">
+                            <option value="none" selected>nobody</option>
+                            <option value="selected">selected atoms</option>
+                            <option value="all">all atoms</option>
+                        </select>
+                    </label>
                     <label class="row">Label size
                         <input type="range" id="labelSize" min="6" max="22" step="1" value="11">
                     </label>
@@ -256,7 +275,7 @@
                         <input type="range" id="labelDistance" min="0" max="40" step="1" value="4">
                     </label>
                     <label class="row" title="Greedily move labels to avoid atoms, bonds and each other. Off: labels sit at a fixed offset from their atom.">Optimize placement
-                        <input type="checkbox" id="labelOptimize" checked>
+                        <input type="checkbox" id="labelOptimize">
                     </label>
                     <label class="row" title="Don't draw labels on hydrogen atoms">Hide H labels
                         <input type="checkbox" id="hideHydrogenLabels">
@@ -433,6 +452,9 @@
                         <button id="sel-show" class="small">Show all</button>
                         <button id="sel-clear" class="small">Clear</button>
                     </div>
+                    <!-- Protein / nucleic fragment block: shown when the
+                         selection contains residues (cartoon picking selects
+                         whole secondary-structure fragments). -->
                 </div>
             </details>
 
@@ -452,11 +474,95 @@
                     <p class="hint">Drag to rotate · right-drag to pan · scroll to zoom · click atom to select · Shift+drag to box-select</p>
                 </div>
             </details>
+
+            <details class="card" data-card="animation">
+                <summary>
+                    <svg class="ic" aria-hidden="true"><use href="#ic-video"/></svg>
+                    <span class="card-title">Animation</span>
+                    <svg class="chev" aria-hidden="true"><use href="#ic-chev"/></svg>
+                </summary>
+                <div class="card-body">
+                    <!-- Stacked single-column grid (.anim-grid): the panel is too
+                         narrow for inline label + control, so every control spans
+                         the full card width and the left/right edges line up. -->
+                    <div class="section-title first">Spin</div>
+                    <div class="row-grid anim-grid">
+                        <!-- div.stack, not label: a <label> around buttons would
+                             forward caption clicks to the first button. -->
+                        <div class="stack" title="World axis the model spins about">Axis
+                            <span class="seg-group" id="spin-axis">
+                                <button type="button" data-axis="x">X</button>
+                                <button type="button" data-axis="y" class="active">Y</button>
+                                <button type="button" data-axis="z">Z</button>
+                            </span>
+                        </div>
+                        <div class="stack" title="Rotation direction about the axis">Direction
+                            <span class="seg-group" id="spin-direction">
+                                <button type="button" data-dir="1" class="active">&#8635; forward</button>
+                                <button type="button" data-dir="-1">&#8634; reverse</button>
+                            </span>
+                        </div>
+                        <div class="stack" title="Time for one full 360° turn (speed = 360° ÷ duration)">Loop duration
+                            <input type="range" id="spin-duration" min="2" max="30" step="1" value="6">
+                        </div>
+                    </div>
+                    <button id="spin-preview" class="btn-block" title="Spin the model live with the current settings">&#9654; Preview spin</button>
+
+                    <div class="section-title">Video export</div>
+                    <div class="row-grid anim-grid">
+                        <label>Format
+                            <select id="video-format">
+                                <option value="webm">WebM video</option>
+                                <option value="gif">Animated GIF</option>
+                            </select>
+                        </label>
+                    </div>
+                    <div class="row-grid anim-grid" id="gif-options" style="display:none">
+                        <label title="Output width; height follows the viewer aspect ratio. Frames are rendered natively at this resolution (not upscaled from the screen), so larger widths stay crisp — at the cost of file size.">Width
+                            <select id="gif-width">
+                                <option value="1024" selected>1024 px</option>
+                                <option value="1280">1280 px</option>
+                                <option value="1600">1600 px</option>
+                                <option value="1920">1920 px</option>
+                            </select>
+                        </label>
+                        <label title="GIF delays are stored in 1/100 s steps, so playback snaps to the nearest representable rate (30 fps → 33.3 fps); the loop length stays exact. Higher fps = smoother spin, bigger file.">Frame rate
+                            <select id="gif-fps">
+                                <option value="10">10 fps</option>
+                                <option value="15">15 fps</option>
+                                <option value="20">20 fps</option>
+                                <option value="25" selected>25 fps</option>
+                                <option value="30">30 fps</option>
+                            </select>
+                        </label>
+                    </div>
+                    <button id="video-record" class="primary btn-block">Record WebM</button>
+                    <progress id="video-progress" max="100" value="0" hidden></progress>
+                    <div id="video-status" class="hint"></div>
+                    <p class="hint">Records one full 360° loop of the model. WebM captures in real time — keep this tab visible while it records. GIF renders every frame offline (seamless loop) and may take a while to encode.</p>
+                </div>
+            </details>
         </aside>
 
         <div id="resizer" title="Drag to resize the panel"></div>
 
-        <div id="viewer"></div>
+        <div id="viewer">
+            <!-- Sequence strip: docked to the bottom of the 3D view, shows the
+                 one-letter sequence of the current selection (whole
+                 secondary-structure fragments in cartoon mode). -->
+            <div id="seq-bar" hidden>
+                <div id="seq-bar-head">
+                    <span id="seq-bar-info"></span>
+                    <span class="seq-bar-actions">
+                        <input type="color" id="sel-color" value="#e91e63" title="Fragment colour: pick a colour, then Apply to recolour the selected residues (persists across rebuilds)">
+                        <button id="sel-color-apply" class="small" type="button" title="Apply the chosen colour to the selected residues">Apply</button>
+                        <button id="sel-color-reset" class="small" type="button" title="Remove all custom colours">Reset</button>
+                        <button id="seq-bar-copy" class="small" type="button">Copy</button>
+                    </span>
+                </div>
+                <div id="seq-bar-text"></div>
+            </div>
+        </div>
     </main>
 
     <!-- Status bar: structure summary (space group, cell, atom count) -->

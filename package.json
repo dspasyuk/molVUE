@@ -18,13 +18,14 @@
     "./package.json": "./package.json",
     "./parse/*": "./src/js/parse/*.js",
     "./core/*": "./src/js/core/*.js",
-    "./render/*": "./src/js/render/*.js"
+    "./render/*": "./src/js/render/*.js",
+    "./export/*": "./src/js/export/*.js"
   },
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node tests/render-test.js"
+    "test": "node tests/render-test.js && node tests/gif-encode-test.js"
   },
   "keywords": [
     "crystallography",
@@ -41,5 +42,8 @@
   },
   "peerDependencies": {
     "three": ">=0.160.0"
+  },
+  "dependencies": {
+    "gifenc": "^1.0.3"
   }
 }

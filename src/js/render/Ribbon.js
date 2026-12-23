@@ -156,18 +156,18 @@ function ringPoints(p, u, v, rx, ry) {
 // renderers read quads as 4 corners, so a hexagon splits into two quads and a
 // pentagon into one quad plus a degenerate (triangular) quad — the shared
 // edge keeps the plate watertight.
-function emitRingPlate(quads, ring, color) {
+function emitRingPlate(quads, ring, color, meta = null) {
     const n = ring.length;
     if (n === 6) {
-        quads.push({ pts: [ring[0], ring[1], ring[2], ring[3]], color });
-        quads.push({ pts: [ring[3], ring[4], ring[5], ring[0]], color });
+        quads.push({ pts: [ring[0], ring[1], ring[2], ring[3]], color, ...meta });
+        quads.push({ pts: [ring[3], ring[4], ring[5], ring[0]], color, ...meta });
     } else if (n === 5) {
-        quads.push({ pts: [ring[0], ring[1], ring[2], ring[3]], color });
-        quads.push({ pts: [ring[3], ring[4], ring[0], ring[0]], color });
+        quads.push({ pts: [ring[0], ring[1], ring[2], ring[3]], color, ...meta });
+        quads.push({ pts: [ring[3], ring[4], ring[0], ring[0]], color, ...meta });
     } else if (n === 4) {
-        quads.push({ pts: [ring[0], ring[1], ring[2], ring[3]], color });
+        quads.push({ pts: [ring[0], ring[1], ring[2], ring[3]], color, ...meta });
     } else if (n === 3) {
-        quads.push({ pts: [ring[0], ring[1], ring[2], ring[2]], color });
+        quads.push({ pts: [ring[0], ring[1], ring[2], ring[2]], color, ...meta });
     }
 }
 
@@ -175,7 +175,7 @@ function emitRingPlate(quads, ring, color) {
 // from N1 (pyrimidine) / N9 (purine) to the sugar C1' that the backbone tube
 // runs through. This is what makes each base read as connected to the chain
 // instead of floating beside it (mol* draws the same N1/N9→trace cylinder).
-function emitGlycosidicLink(quads, a, b, color) {
+function emitGlycosidicLink(quads, a, b, color, meta = null) {
     const d = norm(sub(b, a));
     if (!d) return;
     const [u, v] = perpBasis(d);
@@ -189,7 +189,7 @@ function emitGlycosidicLink(quads, a, b, color) {
     }
     for (let k = 0; k < sides; k++) {
         const k2 = (k + 1) % sides;
-        quads.push({ pts: [ringA[k], ringA[k2], ringB[k2], ringB[k]], color });
+        quads.push({ pts: [ringA[k], ringA[k2], ringB[k2], ringB[k]], color, ...meta });
     }
 }
 
@@ -268,22 +268,33 @@ function smoothFrames(tans, pts) {
  * @returns {Array<Array<number[]>>} quads: [[x,y,z] × 4]
  */
 export function buildRibbon(atoms, style = {}) {
-    // 1. backbone: first CA atom per residue, grouped per chain.
+    // 1. backbone: first CA atom per residue, grouped per chain *and copy*
+    //    (symmetry op + lattice translation, `symTag`). Supercell / symmetry
+    //    replicas share chain + resSeq; grouping by chain alone would collapse
+    //    every replica onto the first one's backbone trace.
     const chains = new Map();
     for (const a of atoms) {
         if ((a.label || '') !== 'CA' || !a.cart) continue;
         const ch = a.chain || '';
-        let list = chains.get(ch);
-        if (!list) chains.set(ch, list = []);
+        const gk = ch + '|' + (a.symTag || 0);
+        let list = chains.get(gk);
+        if (!list) chains.set(gk, list = []);
         if (!list.some(r => r.resSeq === (a.resSeq || 0))) {
             list.push({ resSeq: a.resSeq || 0, pos: a.cart, ss: a.ss || 'c' });
         }
     }
 
     const quads = [];
+    // Palette index per distinct chain name — replicas of one chain share a
+    // colour; the per-copy group key keeps their geometry separate.
+    const chainIdxOf = new Map();
     let chainIdx = 0;
-    for (const list of chains.values()) {
-        chainIdx++;
+    for (const [gk, list] of chains) {
+        const bar = gk.indexOf('|');
+        const ch = gk.slice(0, bar);
+        const copy = +gk.slice(bar + 1);
+        let ci = chainIdxOf.get(ch);
+        if (ci === undefined) chainIdxOf.set(ch, ci = ++chainIdx);
         if (list.length < 2) continue;
         list.sort((p, q) => p.resSeq - q.resSeq);
         const n = list.length;
@@ -348,8 +359,8 @@ export function buildRibbon(atoms, style = {}) {
         };
         const colorFor = (ss, frac) => {
             if (mode === 'uniform') return style.ribbonColor || '#a6a6a6';
-            // chainIdx is 1-based (pre-incremented per chain).
-            if (mode === 'chain') return PROTEIN_PALETTE[(chainIdx - 1) % PROTEIN_PALETTE.length];
+            // ci is 1-based per distinct chain name.
+            if (mode === 'chain') return PROTEIN_PALETTE[(ci - 1) % PROTEIN_PALETTE.length];
             if (mode === 'ss') return SS_COLORS[ss] || SS_COLORS.c;
             return hslToHex((1 - frac) * 240, 0.9, 0.5);   // blue → red
         };
@@ -446,12 +457,17 @@ export function buildRibbon(atoms, style = {}) {
                 // position along the chain of the segment it spans.
                 const color = colorFor(
                     prevSt.ss || 'c', (prevSt.frac + st.frac) / 2);
+                // Residue identity of the segment's start station, so a ray
+                // hit on the merged ribbon mesh can be mapped back to the
+                // residue (fragment selection). Spline stations interpolate
+                // `res`; rounding lands on the residue the segment leaves.
+                const meta = { chain: ch, res: Math.round(prevSt.res), sym: copy };
                 if (prev.ring && cur.ring) {
                     for (let q = 0; q < SIDES; q++) {
                         const q2 = (q + 1) % SIDES;
                         quads.push({
                             pts: [prev.ring[q], prev.ring[q2], cur.ring[q2], cur.ring[q]],
-                            color,
+                            color, ...meta,
                         });
                     }
                 } else if (prev.ring && cur.a) {
@@ -462,16 +478,16 @@ export function buildRibbon(atoms, style = {}) {
                     // diagonals and collapse to a zero-area bowtie.
                     quads.push({
                         pts: [prev.ring[0], prev.ring[SIDES / 2], cur.b, cur.a],
-                        color,
+                        color, ...meta,
                     });
                 } else if (prev.a && cur.ring) {
                     quads.push({
                         pts: [prev.a, prev.b, cur.ring[SIDES / 2], cur.ring[0]],
-                        color,
+                        color, ...meta,
                     });
                 } else {
                     // Flat band: wind around the strip, not across it.
-                    quads.push({ pts: [prev.a, prev.b, cur.b, cur.a], color });
+                    quads.push({ pts: [prev.a, prev.b, cur.b, cur.a], color, ...meta });
                 }
             }
             prev = cur;
@@ -491,6 +507,7 @@ export function buildRibbon(atoms, style = {}) {
                 quads.push({
                     pts: [add(st.p, wc), sub(st.p, wc), tip, tip],
                     color: colorFor('e', st.frac),
+                    chain: ch, res: Math.round(st.res), sym: copy,
                 });
             }
         }
@@ -520,22 +537,29 @@ export function buildNucleic(atoms, style = {}) {
         return hslToHex((1 - frac) * 240, 0.9, 0.5);
     };
 
-    // Group nucleotide atoms per chain → per residue.
+    // Group nucleotide atoms per chain *copy* → per residue (replicas of one
+    // chain share chain + resSeq; see buildRibbon for why the copy matters).
     const chains = new Map();
     for (const a of atoms) {
         if (!a.cart || !NUC_RESIDUES.has((a.resName || '').toUpperCase())) continue;
         const ch = a.chain || '';
-        if (!chains.has(ch)) chains.set(ch, new Map());
-        const res = chains.get(ch);
+        const gk = ch + '|' + (a.symTag || 0);
+        if (!chains.has(gk)) chains.set(gk, new Map());
+        const res = chains.get(gk);
         const key = a.resSeq || 0;
         if (!res.has(key)) res.set(key, []);
         res.get(key).push(a);
     }
 
     const quads = [];
+    const chainIdxOf = new Map();
     let chainIdx = 0;
-    for (const res of chains.values()) {
-        chainIdx++;
+    for (const [gk, res] of chains) {
+        const bar = gk.indexOf('|');
+        const ch = gk.slice(0, bar);
+        const copy = +gk.slice(bar + 1);
+        let ci = chainIdxOf.get(ch);
+        if (ci === undefined) chainIdxOf.set(ch, ci = ++chainIdx);
         const keys = [...res.keys()].sort((p, q) => p - q);
 
         // Backbone: spline through the phosphorus trace (C4' fallback),
@@ -582,28 +606,31 @@ export function buildNucleic(atoms, style = {}) {
                             p: splinePoint(p0, nodes[i].p, nodes[i + 1].p, p3, t, TENSION_STD),
                             tan: splineTangent(p0, nodes[i].p, nodes[i + 1].p, p3, t, TENSION_STD),
                             frac: (i + t) / (m - 1),
+                            seq: piece[i].seq,   // residue the station segment leaves
                         });
                     }
                 }
                 const frames = smoothFrames(stations.map(s => s.tan),
                     stations.map(s => s.p));
-                let prevRing = null, prevFrac = 0;
+                let prevRing = null, prevFrac = 0, prevSeq = 0;
                 for (let si = 0; si < stations.length; si++) {
                     const st = stations[si];
                     const { u, v } = frames[si];
                     const ring = ringPoints(st.p, u, v, DNA_TUBE_R * scale, DNA_TUBE_R * scale);
                     if (prevRing) {
-                        const color = colorFor(chainIdx, (prevFrac + st.frac) / 2);
+                        const color = colorFor(ci, (prevFrac + st.frac) / 2);
+                        const meta = { chain: ch, res: prevSeq, sym: copy };
                         for (let q = 0; q < SIDES; q++) {
                             const q2 = (q + 1) % SIDES;
                             quads.push({
                                 pts: [prevRing[q], prevRing[q2], ring[q2], ring[q]],
-                                color,
+                                color, ...meta,
                             });
                         }
                     }
                     prevRing = ring;
                     prevFrac = st.frac;
+                    prevSeq = st.seq;
                 }
             }
         }
@@ -622,7 +649,8 @@ export function buildNucleic(atoms, style = {}) {
                 const a = byLabel.get(name);
                 return a ? a.cart : null;
             };
-            const color = colorFor(chainIdx, i / Math.max(1, keys.length - 1));
+            const color = colorFor(ci, i / Math.max(1, keys.length - 1));
+            const meta = { chain: ch, res: keys[i], sym: copy };
 
             const N1 = at('N1'), C2 = at('C2'), N3 = at('N3'), C4 = at('C4'),
                 C5 = at('C5'), C6 = at('C6'), N7 = at('N7'), C8 = at('C8'),
@@ -640,8 +668,8 @@ export function buildNucleic(atoms, style = {}) {
 
             const c1 = at("C1'");
             if (rings) {
-                for (const ring of rings) emitRingPlate(quads, ring, color);
-                if (c1 && attach) emitGlycosidicLink(quads, attach, c1, color);
+                for (const ring of rings) emitRingPlate(quads, ring, color, meta);
+                if (c1 && attach) emitGlycosidicLink(quads, attach, c1, color, meta);
                 continue;
             }
 
@@ -666,7 +694,7 @@ export function buildNucleic(atoms, style = {}) {
                 hex.push(add(centroid,
                     add(mul(u, Math.cos(t) * 1.4), mul(v, Math.sin(t) * 1.4))));
             }
-            emitRingPlate(quads, hex, color);
+            emitRingPlate(quads, hex, color, meta);
             if (c1) {
                 // Tie the nearest base atom back to the sugar.
                 let nearest = base[0], nd = Infinity;
@@ -675,7 +703,7 @@ export function buildNucleic(atoms, style = {}) {
                         a.cart[2] - c1[2]);
                     if (d < nd) { nd = d; nearest = a; }
                 }
-                emitGlycosidicLink(quads, nearest.cart, c1, color);
+                emitGlycosidicLink(quads, nearest.cart, c1, color, meta);
             }
         }
     }

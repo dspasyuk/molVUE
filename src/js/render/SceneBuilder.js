@@ -74,8 +74,10 @@ export const DEFAULT_STYLE = {
     labelSize: 11,
     labelColor: '#000000',     // atom-label ink (3D viewer + SVG export)
     labelDistance: 4,          // px gap between an atom's edge and its label
-    labelOptimize: true,       // greedy collision-avoiding placement; off = fixed radial offset
+    labelOptimize: false,      // greedy collision-avoiding placement; off = fixed radial offset
     hideHydrogenLabels: false, // skip labels on hydrogen atoms
+    hideLabelsOn: 'none',      // none | selected | all — 'all' hides labels here too;
+                               // 'selected' is viewer-only (a static export has no selection)
 
     // --- scene ------------------------------------------------------------------
     showCell: false,             // WebXTL default: off → deposited atoms only
@@ -523,7 +525,7 @@ export class SceneBuilder {
 
         // Labels (always on top, own layer).
         const labels = [];
-        if (style.showLabels !== 'none') {
+        if (style.showLabels !== 'none' && style.hideLabelsOn !== 'all') {
             // Greedy screen-space placement: for each atom try candidate
             // positions (radial outward first, then rotated around the atom)
             // and pick one that avoids atoms, bonds and placed labels.

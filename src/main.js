@@ -8,6 +8,7 @@ import { ThreeViewer } from './js/viewer/ThreeViewer.js';
 import { PROTEIN_PALETTE, NUCLEIC_PALETTE, SS_COLORS } from './js/render/Ribbon.js';
 import { schemeColor, rainbowColor } from './js/core/ElementData.js';
 import { setPngDpi } from './js/core/PngDpi.js';
+import { recordWebM, recordGif, videoExportSupported } from './js/export/VideoExport.js';
 
 // Default demo structure (SHELXL CIF with ADPs), loaded at boot — users swap
 // it via File → Open or by dropping a file on the panel. Copied from
@@ -308,6 +309,7 @@ const BINDINGS = [
     ['labelDistance',     'labelDistance',      parseFloat],
     ['labelOptimize',     'labelOptimize',      v => v],
     ['hideHydrogenLabels','hideHydrogenLabels', v => v],
+    ['hideLabelsOn',      'hideLabelsOn',       v => v],
 ];
 
 function applyBinding(id, key, parse) {
@@ -367,7 +369,7 @@ for (const [id, axis] of [['sc-a', 0], ['sc-b', 1], ['sc-c', 2]]) {
 }
 
 $('reset-view').addEventListener('click', () => {
-    view3d.resetView();
+    resetViewAndSync();
 });
 
 // --- panel resize handle ------------------------------------------------------
@@ -453,6 +455,176 @@ async function exportPng(dpi) {
 }
 $('download-png').addEventListener('click', () => exportPng(600));
 $('download-png-900').addEventListener('click', () => exportPng(900));
+
+// ---------------------------------------------------------------------------
+// Animation / video export
+//
+// Turntable spin of the model (about X / Y / Z, speed + direction) and
+// recording of one full 360° loop as WebM (real-time MediaRecorder) or
+// animated GIF (offline frame-by-frame encode) — see js/export/VideoExport.js.
+// ---------------------------------------------------------------------------
+
+const spin = { axis: 'y', direction: 1, duration: 6 };
+let spinPreview = false;    // live preview spin is running
+let videoBusy = false;      // a recording/encode is in progress
+
+function openAnimationCard() {
+    const card = document.querySelector('[data-card="animation"]');
+    if (!card) return;
+    card.open = true;
+    card.scrollIntoView({ block: 'nearest' });
+}
+
+// Reset view also restores the model orientation (ThreeViewer.resetView stops
+// and unwinds any spin) — keep the preview button in sync.
+function resetViewAndSync() {
+    stopPreview();
+    view3d.resetView();
+}
+
+// Restart the live preview with the current parameters (called on axis /
+// direction / duration changes while a preview is running).
+function restartPreviewIfOn() {
+    if (!spinPreview) return;
+    view3d.startSpin({
+        axis: spin.axis,
+        speed: 360 / spin.duration,
+        direction: spin.direction,
+    });
+}
+
+// Segmented button group (axis, direction): one active segment at a time.
+function bindSegGroup(id, attr, onPick) {
+    const group = $(id);
+    for (const btn of group.querySelectorAll('button')) {
+        btn.addEventListener('click', () => {
+            for (const b of group.querySelectorAll('button'))
+                b.classList.toggle('active', b === btn);
+            onPick(btn.dataset[attr]);
+        });
+    }
+}
+
+bindSegGroup('spin-axis', 'axis', (v) => { spin.axis = v; restartPreviewIfOn(); });
+bindSegGroup('spin-direction', 'dir', (v) => { spin.direction = parseInt(v, 10); restartPreviewIfOn(); });
+
+$('spin-duration').addEventListener('input', () => {
+    spin.duration = parseFloat($('spin-duration').value);
+    restartPreviewIfOn();
+});
+
+function updatePreviewButton() {
+    const btn = $('spin-preview');
+    btn.innerHTML = spinPreview ? '&#9632; Stop preview' : '&#9654; Preview spin';
+    btn.classList.toggle('accent', spinPreview);
+}
+
+function stopPreview() {
+    if (!spinPreview) return;
+    spinPreview = false;
+    view3d.stopSpin();
+    updatePreviewButton();
+}
+
+$('spin-preview').addEventListener('click', () => {
+    if (videoBusy) return;
+    spinPreview = !spinPreview;
+    if (spinPreview) {
+        view3d.startSpin({
+            axis: spin.axis,
+            speed: 360 / spin.duration,
+            direction: spin.direction,
+        });
+    } else {
+        view3d.stopSpin();
+    }
+    updatePreviewButton();
+});
+
+// Format select: GIF-only options appear for GIF; the record button follows.
+function updateFormatUI() {
+    const gif = $('video-format').value === 'gif';
+    $('gif-options').style.display = gif ? '' : 'none';
+    $('video-record').textContent = gif ? 'Record GIF' : 'Record WebM';
+}
+$('video-format').addEventListener('change', updateFormatUI);
+
+function setVideoProgress(p, label) {
+    const bar = $('video-progress');
+    bar.hidden = false;
+    bar.value = Math.round(p * 100);
+    if (label !== undefined) $('video-status').textContent = label;
+}
+
+function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+function animFilename(ext) {
+    const name = (mv.info()?.title || 'molvue').replace(/[^\w.-]+/g, '_');
+    return `${name}_loop.${ext}`;
+}
+
+$('video-record').addEventListener('click', async () => {
+    if (videoBusy) return;
+    const format = $('video-format').value;
+    const status = $('video-status');
+    if (format === 'webm' && !videoExportSupported()) {
+        status.textContent =
+            'WebM recording is not supported in this browser (no MediaRecorder / captureStream).';
+        return;
+    }
+    if (document.hidden) {
+        status.textContent =
+            'Keep this tab visible while recording — background tabs do not render.';
+        return;
+    }
+    stopPreview();
+    videoBusy = true;
+    const recordBtn = $('video-record');
+    const previewBtn = $('spin-preview');
+    recordBtn.disabled = true;
+    previewBtn.disabled = true;
+    status.textContent = '';
+    try {
+        if (format === 'webm') {
+            const blob = await recordWebM(view3d, {
+                durationSec: spin.duration,
+                axis: spin.axis,
+                direction: spin.direction,
+                fps: 60,
+            }, (p) => setVideoProgress(p, `Recording loop… ${Math.round(p * 100)}%`));
+            const filename = animFilename('webm');
+            downloadBlob(blob, filename);
+            status.textContent =
+                `Saved ${filename} — ${spin.duration}s loop · ${(blob.size / 1048576).toFixed(1)} MB`;
+        } else {
+            const { blob, frames, width, height, fps } = await recordGif(view3d, {
+                durationSec: spin.duration,
+                fps: parseInt($('gif-fps').value, 10),
+                width: parseInt($('gif-width').value, 10),
+                axis: spin.axis,
+                direction: spin.direction,
+            }, (p) => setVideoProgress(p, `Encoding GIF… ${Math.round(p * 100)}%`));
+            const filename = animFilename('gif');
+            downloadBlob(blob, filename);
+            status.textContent =
+                `Saved ${filename} — ${frames} frames · ${Math.round(fps)} fps · ${width}×${height} · ${(blob.size / 1048576).toFixed(1)} MB`;
+        }
+    } catch (err) {
+        status.textContent = 'Export failed: ' + err.message;
+    } finally {
+        videoBusy = false;
+        recordBtn.disabled = false;
+        previewBtn.disabled = false;
+        setTimeout(() => { $('video-progress').hidden = true; }, 1500);
+    }
+});
 
 // Projection toggle (perspective / orthographic).
 $('projection').addEventListener('change', (e) => {
@@ -544,12 +716,15 @@ $('tb-ortho').addEventListener('click', () => {
     syncToolbar();
 });
 
-$('tb-reset').addEventListener('click', () => view3d.resetView());
+$('tb-reset').addEventListener('click', () => resetViewAndSync());
 
 // Toolbar strip: file / export shortcuts (same handlers as the panel).
 $('tool-open').addEventListener('click', () => $('file').click());
 $('tool-svg').addEventListener('click', () => $('download-svg').click());
 $('tool-png').addEventListener('click', () => $('download-png').click());
+// Video export needs settings (axis, duration, format), so the toolbar button
+// opens the Animation card instead of exporting immediately.
+$('tool-video').addEventListener('click', () => openAnimationCard());
 
 // --- menu bar -----------------------------------------------------------------
 
@@ -585,6 +760,7 @@ menu.addEventListener('click', (e) => {
     const act = btn.dataset.action;
     if (act === 'about') showAbout();
     else if (act === 'open') $('file').click();
+    else if (act === 'open-animation') openAnimationCard();
     else $(act)?.click();   // delegate to the existing toolbar/panel handler
 });
 
@@ -620,8 +796,74 @@ function updateSelectionUI(atoms, hiddenCount) {
     } else {
         el.innerHTML = `<b>${atoms.length}</b> atoms selected`;
     }
+    updateFragmentUI();
     refreshElementMenu();
 }
+
+// --- fragment selection (protein / nucleic cartoon) ---------------------------
+
+const SS_LABEL = { h: 'helix', e: 'strand', c: 'coil' };
+
+// Sequence strip (bottom of the 3D view) + the Selection card's recolour
+// block, shown whenever the selection contains residues. Cartoon clicks
+// select whole secondary-structure fragments (ThreeViewer._fragmentAtomKeys),
+// so a single click usually yields exactly one fragment here.
+function updateFragmentUI() {
+    const bar = $('seq-bar');
+    const frags = view3d.getSelectionFragments();
+    bar.hidden = !frags.length;
+    if (!frags.length) return;
+    // The swatch mirrors the selection's current colour (custom override if
+    // one was applied, else the scheme colour) so "Apply" never silently
+    // repaints the selection with a stale default.
+    const cur = view3d.getSelectionColor();
+    if (cur) $('sel-color').value = cur;
+    const info = $('seq-bar-info');
+    if (frags.length === 1) {
+        const f = frags[0];
+        info.innerHTML = `Chain <b>${f.chain || '—'}</b> · ${SS_LABEL[f.ss] || f.ss}` +
+            ` · residues <b>${f.from}–${f.to}</b> · ${f.count} residues`;
+    } else {
+        const total = frags.reduce((n, f) => n + f.count, 0);
+        info.innerHTML = `<b>${frags.length}</b> fragments · ${total} residues`;
+    }
+    $('seq-bar-text').textContent = frags.map(f => f.seq).join('\n');
+}
+
+$('seq-bar-copy').addEventListener('click', () => {
+    const text = $('seq-bar-text').textContent;
+    if (!text) return;
+    const done = () => {
+        const btn = $('seq-bar-copy');
+        btn.textContent = 'Copied!';
+        setTimeout(() => { btn.textContent = 'Copy'; }, 1200);
+    };
+    if (navigator.clipboard) {
+        navigator.clipboard.writeText(text).then(done, () => legacyCopy(text, done));
+    } else {
+        legacyCopy(text, done);
+    }
+});
+
+function legacyCopy(text, done) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); } catch { /* clipboard unavailable */ }
+    ta.remove();
+    done();
+}
+
+$('sel-color-apply').addEventListener('click', () => {
+    view3d.applyColorToSelection($('sel-color').value);
+    updateFragmentUI();   // refresh the swatch (override now wins)
+});
+
+$('sel-color-reset').addEventListener('click', () => {
+    view3d.resetColorOverrides();
+    updateFragmentUI();   // swatch falls back to the scheme colour
+});
 
 // "Select element" menu: lists the elements present among the visible atoms
 // (with counts); picking one selects all of them. Rebuilt whenever the
