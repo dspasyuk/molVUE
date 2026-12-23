@@ -68,8 +68,6 @@ mv.downloadSVG('figure.svg');
 - **Packaged as a library** — `npm install molvue`; the SVG path is
   dependency-free, the WebGL viewer takes `three` as a peer dependency.
 
-![ORTEP figure preview](public/ortep-preview.svg)
-
 ## Demo app
 
 ```bash
@@ -277,7 +275,7 @@ mv.setStyle({ representation: 'ortep', showHydrogens: false, showCell: false,
 
 For the classical hatched line-art look in the WebGL viewer, add
 `ortepStyle: true` (the demo app exposes it as *Classical ORTEP style* in the
-Ellipsoids card). A rendered example lives at `public/ortep-preview.svg`.
+Ellipsoids card).
 
 ## Print export
 
