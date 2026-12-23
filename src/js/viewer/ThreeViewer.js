@@ -89,6 +89,7 @@ const DEFAULTS = {
 
     // --- presets / looks (PyMOLish Studio style presets) --------------------
     chainPalette: 'classic',  // 'classic' | a palette name from Palettes.js
+    metalEnv: true,           // cartoon: draw metal centres + coordination shell
     cartoonWire: false,       // draw the cartoon as a wire mesh (preset: wire)
     wireOverlay: false,       // atom bonds as hairlines over the cartoon (technical)
     flatShading: false,       // unlit flat colours (contour cartoon, illustrated)
@@ -109,6 +110,19 @@ const residueKey = (chain, resSeq, sym) =>
 // secondary-structure fragment — a helix with unresolved turns is still one
 // fragment, but two separate helices never merge.
 const FRAG_GAP = 4;
+
+// Metal centres for the cartoon "metal environment" pass: biologically
+// relevant metals (transition series + Mg/Ca/Na/K) and the donor elements
+// that coordinate them. A donor within COORD_CUT Å of a metal pulls its
+// whole residue into the drawn environment.
+const METALS = new Set([
+    'Sc', 'Ti', 'V', 'Cr', 'Mn', 'Fe', 'Co', 'Ni', 'Cu', 'Zn',
+    'Y', 'Zr', 'Nb', 'Mo', 'Tc', 'Ru', 'Rh', 'Pd', 'Ag', 'Cd',
+    'Hf', 'Ta', 'W', 'Re', 'Os', 'Ir', 'Pt', 'Au', 'Hg', 'Tl', 'Pb', 'Bi',
+    'Mg', 'Ca', 'Sr', 'Ba', 'Na', 'K',
+]);
+const DONORS = new Set(['N', 'O', 'S']);
+const COORD_CUT = 2.8;
 
 // Turntable spin axes (world-space, through the model's centre of mass).
 const SPIN_AXES = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
@@ -945,6 +959,9 @@ export class ThreeViewer {
                 this._buildBonds(solid, atomColor,
                     { ...style, representation: 'wire', bondWidth: 0.06 }, false);
             }
+            // Metalloproteins: the cartoon alone hides the HETATM metal and
+            // its coordination shell — draw them as ball & stick on top.
+            if (style.metalEnv) this._buildMetalEnv(atoms, style, atomColor);
             this._labelBonds = [];
         } else {
             // --- atoms ---------------------------------------------------------
@@ -1149,6 +1166,69 @@ export class ThreeViewer {
         geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
         const mat = new THREE.LineBasicMaterial({ vertexColors: true });
         this.group.add(new THREE.LineSegments(geo, mat));
+    }
+
+    // Cartoon metal-environment pass (metalloproteins). The ribbon alone
+    // hides every HETATM, so a metal centre and the residues holding it
+    // vanish from the figure. This draws, on top of the cartoon:
+    //   - every metal ion's residue (e.g. a Cr chelate) and the residues of
+    //     donor atoms (N/O/S) within COORD_CUT Å of the metal, as ball &
+    //     stick (their internal bonds via the shared detector, minus any
+    //     metal-involving pair — those are coordination contacts);
+    //   - the metal→donor contacts as dashed lines, like symmetry bonds.
+    // Waters are skipped so the shell reads as the protein environment.
+    _buildMetalEnv(atoms, style, atomColor) {
+        const metals = atoms.filter(a => METALS.has(a.element));
+        if (!metals.length) return;
+        const rKey = (a) => residueKey(a.chain, a.resSeq, a.symTag);
+        const envRes = new Set();
+        const coord = [];
+        for (const m of metals) {
+            envRes.add(rKey(m));
+            for (const a of atoms) {
+                if (a === m || !DONORS.has(a.element)) continue;
+                if (rKey(a) === rKey(m) || a.resName === 'HOH') continue;
+                const d = Math.hypot(a.cart[0] - m.cart[0],
+                                     a.cart[1] - m.cart[1],
+                                     a.cart[2] - m.cart[2]);
+                if (d <= COORD_CUT) {
+                    envRes.add(rKey(a));
+                    coord.push({ A: m, B: a });
+                }
+            }
+        }
+        const envAtoms = atoms.filter(a => envRes.has(rKey(a)));
+        if (!envAtoms.length) return;
+
+        // Bonds within the shell only — a small subset, so the neighbour
+        // search is cheap even on a large protein.
+        const sub = BondDetector.detect(
+            envAtoms.map(a => ({
+                element: a.element, x: a.cart[0], y: a.cart[1], z: a.cart[2],
+            })),
+            {
+                crystal: null, periodic: false, mode: 'covalent',
+                metalThreshold: style.metalThreshold,
+                nonMetalThreshold: style.nonMetalThreshold,
+            });
+        const metalSet = new Set(metals);
+        const solid = sub
+            .filter(b => !metalSet.has(envAtoms[b.a]) && !metalSet.has(envAtoms[b.b]))
+            .map(b => ({ A: envAtoms[b.a], B: envAtoms[b.b] }));
+
+        // Chunkier than the plain ball & stick sizes: the shell has to read
+        // clearly next to the ribbon at whole-protein zooms. The style is
+        // posed as ballstick because sphereRadius() keys off the
+        // representation (the ribbon branch returns a label keep-out dot).
+        const envStyle = {
+            ...style,
+            representation: 'ballstick',
+            atomScale: (style.atomScale ?? 0.3) * 1.5,
+            bondWidth: (style.bondWidth ?? 0.1) * 2,
+        };
+        this._buildAtoms(envAtoms, atomColor, envStyle, false);
+        this._buildBonds(solid, atomColor, envStyle, style.bondStyle === 'uniform');
+        if (coord.length) this._buildDashedContacts(coord, style);
     }
 
     _buildDashedContacts(contacts, style) {

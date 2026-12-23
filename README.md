@@ -23,6 +23,11 @@ Four output paths share one structure/style pipeline:
   metadata, so a double-column figure prints at exactly 174 mm.
 - **Loop-animation video export** — one full 360° turntable spin about the
   model's centre of mass, recorded as WebM or animated GIF.
+- **Metalloprotein active sites** — in cartoon mode the metal centre and
+  its coordination shell are drawn on top of the ribbon: metal ions, the
+  residues they sit in (e.g. Cr chelates) and the residues of donor atoms
+  (N/O/S within 2.8 Å) appear as ball & stick, with dashed metal→donor
+  coordination bonds. Toggleable via *Metal environment* in the Atoms card.
 - **Fetch by entry id** — the Structure card pulls CIF files straight from
   the RCSB PDB (`files.rcsb.org`, CORS-enabled) or the Crystallography Open
   Database (`crystallography.net`, via a dev-server proxy — the COD server

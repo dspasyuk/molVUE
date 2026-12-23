@@ -275,6 +275,7 @@ const BINDINGS = [
     ['background',        'background',         v => v],
 
     ['showHydrogens',     'showHydrogens',      v => v],
+    ['metalEnv',          'metalEnv',           v => v],
     ['showSymmetry',      'showSymmetry',       v => v],
     ['showCell',          'showCell',           v => v],
     ['showAxes',          'showAxes',           v => v],
