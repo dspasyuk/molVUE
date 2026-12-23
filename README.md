@@ -23,6 +23,10 @@ Four output paths share one structure/style pipeline:
   metadata, so a double-column figure prints at exactly 174 mm.
 - **Loop-animation video export** — one full 360° turntable spin about the
   model's centre of mass, recorded as WebM or animated GIF.
+- **Fetch by entry id** — the Structure card pulls CIF files straight from
+  the RCSB PDB (`files.rcsb.org`, CORS-enabled) or the Crystallography Open
+  Database (`crystallography.net`, via a dev-server proxy — the COD server
+  sends no CORS headers), with id validation, retries and status feedback.
 - **Looks presets** — the Presets card applies ready-made combinations
   (PyMOLish Studio presets): cartoon › pretty, publication, technical
   (cartoon + bond hairlines), b factor putty (tube radius follows the B

@@ -8,6 +8,7 @@ import { ThreeViewer } from './js/viewer/ThreeViewer.js';
 import { PROTEIN_PALETTE, NUCLEIC_PALETTE, SS_COLORS } from './js/render/Ribbon.js';
 import { schemeColor, rainbowColor } from './js/core/ElementData.js';
 import { setPngDpi } from './js/core/PngDpi.js';
+import { fetchStructure } from './js/core/StructureFetch.js';
 import { recordWebM, recordGif, videoExportSupported } from './js/export/VideoExport.js';
 
 // Default demo structure (SHELXL CIF with ADPs), loaded at boot — users swap
@@ -674,6 +675,39 @@ for (const ev of ['dragleave', 'drop']) {
 dropzone.addEventListener('drop', (e) => {
     const f = e.dataTransfer.files[0];
     if (f) f.text().then(t => loadText(t, f.name));
+});
+
+// --- fetch by entry id (PDB / COD) ------------------------------------------
+
+async function doFetch() {
+    const src = $('fetchSource').value;
+    const id = $('fetchId').value.trim();
+    const st = $('fetchStatus');
+    const btn = $('fetchBtn');
+    st.hidden = false;
+    st.classList.remove('err');
+    if (!id) {
+        st.classList.add('err');
+        st.textContent = 'Enter an entry id first.';
+        return;
+    }
+    btn.disabled = true;
+    st.textContent = `Fetching ${id} from ${src === 'cod' ? 'COD' : 'PDB'}…`;
+    try {
+        const { text, filename } = await fetchStructure(src, id);
+        loadText(text, filename);
+        st.textContent = `Loaded ${filename}`;
+    } catch (err) {
+        st.classList.add('err');
+        st.textContent = err.message;
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+$('fetchBtn').addEventListener('click', doFetch);
+$('fetchId').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); doFetch(); }
 });
 
 // --- floating toolbar (WebXTL view settings) ----------------------------------

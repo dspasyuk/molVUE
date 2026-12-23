@@ -1,0 +1,75 @@
+// Copyright (c) 2026 Denis Spasyuk. MITNC-1.0 License.
+//
+// Fetch structure files from public archives by entry id — the same
+// endpoints xrdspace uses:
+//   PDB  https://files.rcsb.org/download/{ID}.cif   (CORS: *)
+//   COD  https://www.crystallography.net/cod/{ID}.cif
+// The COD server sends no CORS headers, so in the dev server the request is
+// routed through a Vite proxy (/cod-proxy/, see vite.config.js); the
+// production build talks to the site directly (same-origin hosting or a
+// proxy of the operator's choice).
+
+const PDB_BASE = 'https://files.rcsb.org/download';
+const COD_BASE = 'https://www.crystallography.net/cod';
+
+// PDB ids are 4 alphanumeric characters (case-insensitive); COD ids are
+// numeric. Validate before hitting the network so typos fail fast.
+const PDB_ID = /^[A-Za-z0-9]{4}$/;
+const COD_ID = /^\d+$/;
+
+function url(source, id) {
+    if (source === 'cod') return `${COD_BASE}/${id}.cif`;
+    return `${PDB_BASE}/${id}.cif`;
+}
+
+// Under the Vite dev server, route COD through the local proxy (the remote
+// server has no CORS headers). Production builds go direct.
+function proxied(u) {
+    if (import.meta.env.DEV && u.startsWith(COD_BASE)) {
+        return '/cod-proxy/' + u.slice(COD_BASE.length + 1);
+    }
+    return u;
+}
+
+/**
+ * Fetch a structure by entry id.
+ * @param {'pdb'|'cod'} source
+ * @param {string} rawId  entry id as typed (trimmed internally)
+ * @returns {Promise<{text: string, filename: string}>}
+ * @throws {Error} with a user-facing message (bad id, 404, network)
+ */
+export async function fetchStructure(source, rawId) {
+    const id = String(rawId || '').trim();
+    if (source === 'cod') {
+        if (!COD_ID.test(id)) throw new Error('COD ids are numeric (e.g. 9010868).');
+    } else if (!PDB_ID.test(id)) {
+        throw new Error('PDB ids are 4 characters (e.g. 1CRN).');
+    }
+    const u = proxied(url(source, id));
+    // crystallography.net drops connections intermittently (the dev proxy
+    // surfaces that as HTTP 500), so retry a couple of times with backoff.
+    let res = null;
+    let lastErr = '';
+    for (let attempt = 0; attempt < 3; attempt++) {
+        if (attempt) await new Promise(r => setTimeout(r, 400 * attempt));
+        try {
+            res = await fetch(u);
+        } catch (e) {
+            lastErr = `Network error fetching ${id}: ${e.message}`;
+            continue;
+        }
+        if (res.status < 500) break;
+        lastErr = `HTTP ${res.status} fetching ${id}.`;
+        res = null;
+    }
+    if (!res) throw new Error(lastErr);
+    if (res.status === 404) {
+        throw new Error(`${source === 'cod' ? 'COD' : 'PDB'} entry ${id.toUpperCase()} not found.`);
+    }
+    if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${id}.`);
+    const text = await res.text();
+    if (!text || text.length < 64) throw new Error(`Empty response for ${id}.`);
+    // RCSB serves lowercase ids; keep the canonical casing for the title.
+    const filename = source === 'cod' ? `${id}.cif` : `${id.toUpperCase()}.cif`;
+    return { text, filename };
+}

@@ -241,6 +241,18 @@ main {
 .dz-label { cursor: pointer; font-size: 13px; color: var(--muted); }
 .dz-label .link { color: var(--accent); text-decoration: underline; }
 
+/* Fetch-by-id row (Structure card): source select + id field + button. */
+.fetch { margin-top: 4px; }
+.fetch-row {
+    display: flex;
+    gap: 6px;
+    margin-top: 4px;
+}
+.fetch-row select { flex: 0 0 auto; width: 74px; }
+.fetch-row input { flex: 1 1 auto; min-width: 0; }
+.fetch-status { margin-top: 5px; line-height: 1.35; }
+.fetch-status.err { color: #c0392b; }
+
 .btn-row {
     display: flex;
     gap: 6px;

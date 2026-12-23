@@ -146,6 +146,21 @@
                         <input type="file" id="file" accept=".cif,.mcif,.pdb,.ent" hidden>
                         <label for="file" class="dz-label">Drop CIF / PDB here or <span class="link">browse…</span></label>
                     </div>
+
+                    <!-- Fetch from the PDB / Crystallography Open Database by
+                         entry id (e.g. 1CRN, 4HHB, 9010868). -->
+                    <div class="fetch">
+                        <span class="hint">Fetch by entry id</span>
+                        <div class="fetch-row">
+                            <select id="fetchSource" aria-label="Fetch source">
+                                <option value="pdb" selected>PDB</option>
+                                <option value="cod">COD</option>
+                            </select>
+                            <input id="fetchId" type="text" placeholder="e.g. 1CRN" spellcheck="false" autocomplete="off">
+                            <button id="fetchBtn" type="button">Fetch</button>
+                        </div>
+                        <div id="fetchStatus" class="hint fetch-status" hidden></div>
+                    </div>
                 </div>
             </details>
 
@@ -243,6 +258,10 @@
                                 <option value="ribbon">ribbon</option>
                                 <option value="carty">carty (cylindrical)</option>
                                 <option value="trace">trace</option>
+                                <option value="angular">angular (unsmoothed)</option>
+                                <option value="cylinders">cylinders (helix tubes)</option>
+                                <option value="spring">spring (coiled helices)</option>
+                                <option value="putty">putty (B-factor tubes)</option>
                             </select>
                         </label>
                         <label class="row">Palette
