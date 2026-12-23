@@ -206,6 +206,7 @@ export class PdbParser {
             element,
             x: fx, y: fy, z: fz,
             occupancy: occ,
+            b,
             uiso: b / (8 * Math.PI * Math.PI),
             serial,
             // Residue identity — needed by the ribbon (cartoon)

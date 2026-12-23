@@ -464,13 +464,17 @@ export class CifParser {
 
             let uiso = NaN;
             if (uIsoIdx !== undefined) uiso = cifNumber(row[uIsoIdx]);
-            if (!(uiso === uiso) && bIsoIdx !== undefined) {
+            let bVal = 0;
+            if (bIsoIdx !== undefined) {
                 const b = cifNumber(row[bIsoIdx]);
-                if (b === b) uiso = b / (8 * Math.PI * Math.PI);
+                if (b === b) {
+                    bVal = b;
+                    if (!(uiso === uiso)) uiso = b / (8 * Math.PI * Math.PI);
+                }
             }
             if (!(uiso === uiso)) uiso = 0;
 
-            const atom = { label, element, x, y, z, occupancy, uiso, srcIndex };
+            const atom = { label, element, x, y, z, occupancy, uiso, b: bVal, srcIndex };
 
             if (hasResidue) {
                 // Residue name / chain / sequence number drive the cartoon

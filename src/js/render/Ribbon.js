@@ -290,7 +290,7 @@ export function buildRibbon(atoms, style = {}) {
         let list = chains.get(gk);
         if (!list) chains.set(gk, list = []);
         if (!list.some(r => r.resSeq === (a.resSeq || 0))) {
-            list.push({ resSeq: a.resSeq || 0, pos: a.cart, ss: a.ss || 'c' });
+            list.push({ resSeq: a.resSeq || 0, pos: a.cart, ss: a.ss || 'c', b: a.b || 0 });
         }
     }
 
@@ -318,7 +318,7 @@ export function buildRibbon(atoms, style = {}) {
         // band would then sweep through the coil axis and fold over the
         // neighbouring turns (visible wrinkles / creases). Loops and
         // strands are low-frequency and unaffected either way.
-        for (let pass = 0; pass < 2; pass++) {
+        if (style.cartoonStyle !== 'angular') for (let pass = 0; pass < 2; pass++) {
             const smoothed = list.map((r, i) => {
                 const prev = list[i - 1], next = list[i + 1];
                 if (!prev || !next) return r.pos;
@@ -340,10 +340,17 @@ export function buildRibbon(atoms, style = {}) {
             if (prev && next) d = norm(sub(next, prev));
             else if (next) d = norm(sub(next, list[i].pos));
             else if (prev) d = norm(sub(list[i].pos, prev));
-            if (d) nodes.push({ p: list[i].pos, ss: list[i].ss, res: list[i].resSeq, d });
+            if (d) nodes.push({ p: list[i].pos, ss: list[i].ss, res: list[i].resSeq, d, b: list[i].b || 0 });
         }
         if (nodes.length < 2) continue;
         const m = nodes.length;
+
+        // 'putty' (b factor putty): the tube radius follows the B factor,
+        // interpolating between 0.5× and 2× the base radius along the chain.
+        let bmax = 0;
+        for (const nd of nodes) bmax = Math.max(bmax, nd.b || 0);
+        const putty = style.cartoonStyle === 'putty' && bmax > 0;
+        const bScale = (b) => (putty ? 0.5 + 1.5 * ((b || 0) / bmax) : 1);
 
         // 3. station walk: tube segments carry SUB spline stations (the node
         //    at the segment start is already covered by the previous
@@ -383,7 +390,7 @@ export function buildRibbon(atoms, style = {}) {
         const pushNode = (i) => {
             const nd = nodes[i];
             const xs = xsec[nd.ss] || xsec.c;
-            const k = scale * (ssScale[nd.ss] ?? 1);
+            const k = scale * (ssScale[nd.ss] ?? 1) * bScale(nd.b);
             stations.push({
                 p: nd.p, tan: nd.d, ss: nd.ss, frac: i / (m - 1), res: nd.res,
                 rx: xs.rx === undefined ? undefined : xs.rx * k,
@@ -409,18 +416,20 @@ export function buildRibbon(atoms, style = {}) {
                 // ended on it; otherwise start the spline at the node.
                 // The run is uniform (s0 === s1), so one per-element
                 // multiplier applies to the whole interpolated section.
+                const b0 = nodes[i].b || 0, b1 = nodes[i + 1].b || 0;
                 const k = scale * (ssScale[s0] ?? 1);
                 for (let j = (emitted === i ? 1 : 0); j <= SUB; j++) {
                     const t = j / SUB;
+                    const kk = k * bScale(b0 + (b1 - b0) * t);
                     stations.push({
                         p: splinePoint(p0, nodes[i].p, nodes[i + 1].p, p3, t, tension),
                         tan: splineTangent(p0, nodes[i].p, nodes[i + 1].p, p3, t, tension),
                         // Interpolated cross-sections carry the same global
                         // thickness and per-element multipliers as the node
                         // stations.
-                        rx: tube0 ? (xs0.rx + (xs1.rx - xs0.rx) * t) * k : undefined,
-                        ry: tube0 ? (xs0.ry + (xs1.ry - xs0.ry) * t) * k : undefined,
-                        flat: tube0 ? undefined : (xs0.flat + (xs1.flat - xs0.flat) * t) * k,
+                        rx: tube0 ? (xs0.rx + (xs1.rx - xs0.rx) * t) * kk : undefined,
+                        ry: tube0 ? (xs0.ry + (xs1.ry - xs0.ry) * t) * kk : undefined,
+                        flat: tube0 ? undefined : (xs0.flat + (xs1.flat - xs0.flat) * t) * kk,
                         ss: s0,
                         frac: (i + t) / (m - 1),
                         res: nodes[i].res + (nodes[i + 1].res - nodes[i].res) * t,
@@ -456,6 +465,20 @@ export function buildRibbon(atoms, style = {}) {
                 runStart = si;
             }
         }
+        // 'spring': helix stations ride a coil around the backbone trace —
+        // ~100° per residue (an α-helix turn is 3.6 residues) at ~1 Å radius —
+        // so the helix reads as a spring while loops stay a plain tube.
+        if (style.cartoonStyle === 'spring') {
+            const R = 1.0 * (style.cartoonScale ?? 1);
+            for (let si = 0; si < stations.length; si++) {
+                const st = stations[si];
+                if (st.ss !== 'h') continue;
+                const f = frames[si];
+                const th = st.res * (100 * Math.PI / 180);
+                st.p = add(st.p, add(mul(f.u, Math.cos(th) * R), mul(f.v, Math.sin(th) * R)));
+            }
+        }
+
         let prev = null;     // cross-section of the previous station
         let prevSt = null;   // station the previous cross-section sits on
         for (let si = 0; si < stations.length; si++) {

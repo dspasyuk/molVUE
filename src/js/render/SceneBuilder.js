@@ -41,7 +41,8 @@ export const DEFAULT_STYLE = {
     bondColor: '#888888',      // uniform-mode / ORTEP bond colour
     ribbonColor: '#a6a6a6',    // cartoon (ribbon) uniform colour
     ribbonColorMode: 'rainbow', // rainbow (spectrum) | chain (RCSB-style) | ss | uniform
-    cartoonStyle: 'cartoon',   // cartoon | ribbon | carty | trace (PyMOL names)
+    cartoonStyle: 'cartoon',   // cartoon | ribbon | carty | trace | angular | cylinders | spring | putty
+    chainPalette: 'classic',   // 'classic' | a palette name from Palettes.js (by-chain mode)
     cartoonScale: 1.2,         // global cartoon thickness / width multiplier
     helixScale: 1.2,           // alpha-helix coil size multiplier
     strandScale: 1.2,          // beta-strand width multiplier (arrowheads follow)

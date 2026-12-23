@@ -26,7 +26,7 @@ import { TrackballControls } from 'three/examples/jsm/controls/TrackballControls
 
 import { Crystal } from '../core/Crystal.js';
 import { BondDetector } from '../core/BondDetector.js';
-import { schemeColor, rainbowColor, atomicMass } from '../core/ElementData.js';
+import { schemeColor, rainbowColor, atomicMass, luminance } from '../core/ElementData.js';
 import { SymmetryAnalyzer, axisLabel } from '../core/SymmetryAnalyzer.js';
 import { SceneBuilder, sphereRadius } from '../render/SceneBuilder.js';
 import { buildRibbon, buildNucleic } from '../render/Ribbon.js';
@@ -86,6 +86,13 @@ const DEFAULTS = {
     strandScale: 1.2,         // beta-strand width multiplier (arrowheads follow)
     loopScale: 1.2,           // loop / coil tube thickness multiplier
     dnaScale: 1.2,            // nucleic-acid backbone tube radius multiplier
+
+    // --- presets / looks (PyMOLish Studio style presets) --------------------
+    chainPalette: 'classic',  // 'classic' | a palette name from Palettes.js
+    cartoonWire: false,       // draw the cartoon as a wire mesh (preset: wire)
+    wireOverlay: false,       // atom bonds as hairlines over the cartoon (technical)
+    flatShading: false,       // unlit flat colours (contour cartoon, illustrated)
+    outline: false,           // silhouette / crease outline (contour, illustrated)
 };
 
 // Colour used to highlight selected atoms.
@@ -931,6 +938,13 @@ export class ThreeViewer {
         if (isRibbon) {
             // --- cartoon: one merged ribbon mesh along the backbone --------
             this._buildRibbon(atoms, style);
+            // 'technical' preset: the cartoon plus every bond as a hairline.
+            if (style.wireOverlay) {
+                const solid = bonds.filter(b =>
+                    !(style.symmetryBonds && atoms[b.a].molTag !== atoms[b.b].molTag));
+                this._buildBonds(solid, atomColor,
+                    { ...style, representation: 'wire', bondWidth: 0.06 }, false);
+            }
             this._labelBonds = [];
         } else {
             // --- atoms ---------------------------------------------------------
@@ -1008,9 +1022,11 @@ export class ThreeViewer {
         // 40×40 segments: smooth silhouettes even when a print-resolution
         // export draws each atom hundreds of pixels across.
         const geo = new THREE.SphereGeometry(1, 40, 40);
-        const mat = new THREE.MeshStandardMaterial({
-            color: 0xffffff, roughness: 0.3, metalness: 0.1,
-        });
+        const mat = style.flatShading
+            ? new THREE.MeshBasicMaterial({ color: 0xffffff })
+            : new THREE.MeshStandardMaterial({
+                color: 0xffffff, roughness: 0.3, metalness: 0.1,
+            });
         const mesh = new THREE.InstancedMesh(geo, mat, list.length);
         const dummy = new THREE.Object3D();
         const color = new THREE.Color();
@@ -1031,6 +1047,23 @@ export class ThreeViewer {
         mesh.userData.picks = picks;
         this._pickables.push(mesh);
         this.group.add(mesh);
+        if (style.outline) {
+            // Illustrated atoms: inverted-hull outline — backfaces of a
+            // slightly larger sphere give the classic toon silhouette.
+            const dark = luminance(style.background || '#ffffff') > 0.5;
+            const omat = new THREE.MeshBasicMaterial({
+                color: dark ? '#111111' : '#f2f2f2', side: THREE.BackSide,
+            });
+            const omesh = new THREE.InstancedMesh(geo, omat, list.length);
+            list.forEach((it, i) => {
+                dummy.position.set(it.a.cart[0], it.a.cart[1], it.a.cart[2]);
+                dummy.scale.setScalar(it.r * 1.07);
+                dummy.updateMatrix();
+                omesh.setMatrixAt(i, dummy.matrix);
+            });
+            omesh.instanceMatrix.needsUpdate = true;
+            this.group.add(omesh);
+        }
     }
 
     _buildBonds(bonds, atomColor, style, uniform) {
@@ -1461,13 +1494,24 @@ export class ThreeViewer {
         geo.computeVertexNormals();
         // Satin finish: low-ish roughness gives the soft specular sheen of
         // RCSB/mol* cartoons without washing the colour out.
-        const mat = new THREE.MeshStandardMaterial({
-            vertexColors: true,
-            side: THREE.DoubleSide,
-            roughness: 0.42,
-            metalness: 0.05,
-        });
+        const mat = style.flatShading
+            ? new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide })
+            : new THREE.MeshStandardMaterial({
+                vertexColors: true,
+                side: THREE.DoubleSide,
+                roughness: 0.42,
+                metalness: 0.05,
+            });
+        if (style.cartoonWire) mat.wireframe = true;
         const mesh = new THREE.Mesh(geo, mat);
+        if (style.outline && !style.cartoonWire) {
+            // Contour cartoon: crease + silhouette lines in the contrasting
+            // ink (dark on light backgrounds, light on dark ones).
+            const dark = luminance(style.background || '#ffffff') > 0.5;
+            this.group.add(new THREE.LineSegments(
+                new THREE.EdgesGeometry(geo, 28),
+                new THREE.LineBasicMaterial({ color: dark ? '#111111' : '#f2f2f2' })));
+        }
         // Cartoon picking: the merged geometry holds exactly two triangles per
         // quad, in push order, so faceIndex / 2 indexes the residue metadata.
         const meta = quads.map(q => (q.res === undefined ? null :

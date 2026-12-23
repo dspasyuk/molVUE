@@ -313,6 +313,29 @@ const BINDINGS = [
     ['hideLabelsOn',      'hideLabelsOn',       v => v],
 ];
 
+// Presets (PyMOLish Studio): named style combinations. Applying one sets the
+// listed fields and refreshes; everything not listed keeps its current value.
+const PRESETS = {
+    pretty:            { representation: 'ribbon', cartoonStyle: 'angular',   cartoonWire: false, wireOverlay: false, flatShading: false, outline: false },
+    publication:       { representation: 'ribbon', cartoonStyle: 'cartoon',   cartoonWire: false, wireOverlay: false, flatShading: false, outline: false },
+    technical:         { representation: 'ribbon', cartoonStyle: 'cartoon',   cartoonWire: false, wireOverlay: true,  flatShading: false, outline: false },
+    b_factor_putty:    { representation: 'ribbon', cartoonStyle: 'putty',     cartoonWire: false, wireOverlay: false, flatShading: false, outline: false },
+    wire:              { representation: 'ribbon', cartoonStyle: 'cartoon',   cartoonWire: true,  wireOverlay: false, flatShading: false, outline: false },
+    spring:            { representation: 'ribbon', cartoonStyle: 'spring',    cartoonWire: false, wireOverlay: false, flatShading: false, outline: false },
+    cylinders:         { representation: 'ribbon', cartoonStyle: 'cylinders', cartoonWire: false, wireOverlay: false, flatShading: false, outline: false },
+    contour_cartoon:   { representation: 'ribbon', cartoonStyle: 'cartoon',   cartoonWire: false, wireOverlay: false, flatShading: true,  outline: true },
+    space_filling:     { representation: 'spacefill', cartoonWire: false, wireOverlay: false, flatShading: false, outline: false },
+    illustrated_atoms: { representation: 'spacefill', cartoonWire: false, wireOverlay: false, flatShading: true,  outline: true },
+};
+
+$('preset').addEventListener('change', (e) => {
+    const p = PRESETS[e.target.value];
+    if (!p) return;
+    mv.setStyle(p);
+    syncUI();
+    refresh();
+});
+
 function applyBinding(id, key, parse) {
     const el = $(id);
     const evt = el.type === 'range' || el.type === 'color' ? 'input' : 'change';
