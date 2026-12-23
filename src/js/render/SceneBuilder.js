@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Denis Spasyuk. MIT License.
+// Copyright (c) 2026 Denis Spasyuk. MITNC-1.0 License.
 //
 // SceneBuilder: turns a parsed structure + style + camera into a flat list
 // of depth-sorted SVG draw items (the "scene").

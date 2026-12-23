@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Denis Spasyuk. MIT License.
+// Copyright (c) 2026 Denis Spasyuk. MITNC-1.0 License.
 //
 // SvgRenderer: serialises a SceneBuilder scene to a standalone, publication-
 // quality SVG document. No dependencies; the output opens in browsers,

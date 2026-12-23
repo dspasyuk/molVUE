@@ -2,9 +2,9 @@
   "name": "molvue",
   "version": "0.1.0",
   "type": "module",
-  "description": "Client-side structure drawing engine for crystal structures (SC-XRD) and molecular models (cryo-EM): interactive WebGL viewer (WebXTL look) + publication-quality SVG export. A free alternative to PyMOL/Mercury figure output.",
+  "description": "Molecular viewer for SC-XRD and protein structures: interactive WebGL viewer (WebXTL look) + publication-quality SVG/PNG export.",
   "author": "Denis Spasyuk",
-  "license": "MIT",
+  "license": "MITNC-1.0",
   "main": "src/js/MolVue.js",
   "files": [
     "src/js",

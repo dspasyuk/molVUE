@@ -1,10 +1,11 @@
-// Copyright (c) 2026 Denis Spasyuk. MIT License.
+// Copyright (c) 2026 Denis Spasyuk. MITNC-1.0 License.
 //
 // MolVue — client-side molecular/structure drawing engine.
 //
-// A free, dependency-free alternative to the figure export of PyMOL and
-// Mercury for SC-XRD and cryo-EM structures. Load a CIF/PDB, style it,
-// rotate it, and get publication-quality SVG (or PNG) — all in the browser.
+// Molecular viewer for SC-XRD and protein structures: a dependency-free,
+// browser-based alternative to the figure export of PyMOL and Mercury.
+// Load a CIF/PDB, style it, rotate it, and get publication-quality SVG (or
+// PNG) — all in the browser.
 //
 // Usage:
 //   import { MolVue } from 'molvue';

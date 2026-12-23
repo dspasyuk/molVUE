@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Denis Spasyuk. MIT License.
+// Copyright (c) 2026 Denis Spasyuk. MITNC-1.0 License.
 //
 // molVUE demo application: interactive WebGL viewer (WebXTL look) +
 // publication-quality SVG/PNG export.
@@ -595,10 +595,10 @@ function showAbout() {
         dlg.id = 'about-dialog';
         dlg.innerHTML =
             '<h3>molVUE</h3>' +
-            '<p>Client-side SVG drawing engine for crystal structures &amp; ' +
-            'molecular models — a free PyMOL/Mercury figure alternative.</p>' +
-            '<p class="muted">Pure JavaScript · no server · publication-quality ' +
-            'SVG &amp; PNG export</p>' +
+            '<p>Molecular viewer for SC-XRD and protein structures — interactive ' +
+            'WebGL viewing and publication-quality SVG/PNG export, in the browser.</p>' +
+            '<p class="muted">Pure JavaScript · no server · MITNC-1.0 ' +
+            '© 2026 Denis Spasyuk</p>' +
             '<form method="dialog"><button class="primary">Close</button></form>';
         document.body.appendChild(dlg);
     }

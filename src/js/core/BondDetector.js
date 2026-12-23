@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Denis Spasyuk. MIT License.
+// Copyright (c) 2026 Denis Spasyuk. MITNC-1.0 License.
 //
 // Covalent bond detection by interatomic distance, using a uniform spatial
 // grid so cost is O(N) instead of O(N^2). Works in Cartesian Å.

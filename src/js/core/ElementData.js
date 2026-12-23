@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Denis Spasyuk. MIT License.
+// Copyright (c) 2026 Denis Spasyuk. MITNC-1.0 License.
 //
 // Element data for molVUE: CPK/Jmol colours, covalent radii (Cordero et al.
 // 2008, Å) and van der Waals radii (Bondi 1964 + extensions, Å).

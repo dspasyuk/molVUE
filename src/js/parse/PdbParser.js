@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Denis Spasyuk. MIT License.
+// Copyright (c) 2026 Denis Spasyuk. MITNC-1.0 License.
 //
 // PDB format parser for molVUE (adapted from WebXTL's PdbParser, with the
 // Three.js dependency removed). Supports:

@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Denis Spasyuk. MIT License.
+// Copyright (c) 2026 Denis Spasyuk. MITNC-1.0 License.
 //
 // CIF / PDBx-mmCIF parser for molVUE (adapted from WebXTL's CifParser).
 //

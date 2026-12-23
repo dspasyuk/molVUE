@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Denis Spasyuk. MIT License.
+// Copyright (c) 2026 Denis Spasyuk. MITNC-1.0 License.
 //
 // ThreeViewer: WebGL renderer for molVUE, reproducing WebXTL's visual model:
 //

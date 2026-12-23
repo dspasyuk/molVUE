@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Denis Spasyuk. MIT License.
+// Copyright (c) 2026 Denis Spasyuk. MITNC-1.0 License.
 //
 // Crystal lattice maths: unit cell, fractional <-> Cartesian transforms,
 // cell geometry. Pure JS, no dependencies.

@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Denis Spasyuk. MIT License.
+// Copyright (c) 2026 Denis Spasyuk. MITNC-1.0 License.
 //
 // Shared math for thermal-ellipsoid rendering: exact 3x3 symmetric
 // eigen-decomposition (used by both the WebGL viewer and the SVG pipeline)

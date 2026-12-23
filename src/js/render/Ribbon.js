@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Denis Spasyuk. MIT License.
+// Copyright (c) 2026 Denis Spasyuk. MITNC-1.0 License.
 //
 // Cartoon (ribbon) representation for proteins, traced along the backbone
 // (CA atoms). The technique follows the RCSB/mol* cartoon pipeline
