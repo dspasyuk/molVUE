@@ -23,6 +23,10 @@ Four output paths share one structure/style pipeline:
   metadata, so a double-column figure prints at exactly 174 mm.
 - **Loop-animation video export** — one full 360° turntable spin about the
   model's centre of mass, recorded as WebM or animated GIF.
+- **Chain palettes** — the by-chain ribbon colour mode can draw chains from
+  eleven ten-colour palettes (vivid, deep, pastel, soft, colorblind, nord,
+  dracula, catppuccin, chimerax, halo, neon) or the classic RCSB-style
+  protein/nucleic sets.
 - **Fragment selection & sequence readout** — in cartoon mode a click selects
   the whole secondary-structure fragment under the cursor (helix / strand;
   coil clicks select one residue). A strip docked to the bottom of the view

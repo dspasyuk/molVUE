@@ -31,11 +31,21 @@
 // helix band 5× wider than thick, loops a thin string), scaled ~1.25× for
 // print legibility. rx runs along the band-width direction (mol* "normal"),
 // ry along the thin direction (mol* "binormal").
+import { PALETTES } from '../core/Palettes.js';
+
 const XSEC = {
     cartoon: { h: { rx: 1.2, ry: 0.3 }, c: { rx: 0.3, ry: 0.3 }, e: { flat: 1.6 }, arrow: true },
     ribbon:  { h: { flat: 1.4 }, c: { flat: 0.4 }, e: { flat: 1.6 }, arrow: true },
     carty:   { h: { rx: 0.6, ry: 0.6 }, c: { rx: 0.3, ry: 0.3 }, e: { rx: 1.0, ry: 1.0 }, arrow: true },
     trace:   { h: { rx: 0.3, ry: 0.3 }, c: { rx: 0.3, ry: 0.3 }, e: { rx: 0.3, ry: 0.3 }, arrow: false },
+    // Preset styles (PyMOLish Studio): cylinders = publication with helices
+    // as round tubes; spring = one thick round tube with coiled helices;
+    // putty = thick round tube whose radius follows the B factor (set per
+    // station below). 'angular' is not a cross-section: it only skips the
+    // Laplacian smoothing pass.
+    cylinders: { h: { rx: 0.6, ry: 0.6 }, c: { rx: 0.3, ry: 0.3 }, e: { flat: 1.6 }, arrow: true },
+    spring:    { h: { rx: 0.45, ry: 0.45 }, c: { rx: 0.45, ry: 0.45 }, e: { rx: 0.45, ry: 0.45 }, arrow: false },
+    putty:     { h: { rx: 0.3, ry: 0.3 }, c: { rx: 0.3, ry: 0.3 }, e: { rx: 0.3, ry: 0.3 }, arrow: false },
 };
 
 // mol* spline tensions (polymer.ts): helices are traced with a stiffer
@@ -360,7 +370,11 @@ export function buildRibbon(atoms, style = {}) {
         const colorFor = (ss, frac) => {
             if (mode === 'uniform') return style.ribbonColor || '#a6a6a6';
             // ci is 1-based per distinct chain name.
-            if (mode === 'chain') return PROTEIN_PALETTE[(ci - 1) % PROTEIN_PALETTE.length];
+            if (mode === 'chain') {
+                const pal = PALETTES[style.chainPalette];
+                return pal ? pal[(ci - 1) % pal.length]
+                           : PROTEIN_PALETTE[(ci - 1) % PROTEIN_PALETTE.length];
+            }
             if (mode === 'ss') return SS_COLORS[ss] || SS_COLORS.c;
             return hslToHex((1 - frac) * 240, 0.9, 0.5);   // blue → red
         };
@@ -532,7 +546,11 @@ export function buildNucleic(atoms, style = {}) {
     const colorFor = (chainIdx, frac) => {
         if (mode === 'uniform') return style.ribbonColor || '#a6a6a6';
         // chainIdx is 1-based (pre-incremented per chain).
-        if (mode === 'chain') return NUCLEIC_PALETTE[(chainIdx - 1) % NUCLEIC_PALETTE.length];
+        if (mode === 'chain') {
+            const pal = PALETTES[style.chainPalette];
+            return pal ? pal[(chainIdx - 1) % pal.length]
+                       : NUCLEIC_PALETTE[(chainIdx - 1) % NUCLEIC_PALETTE.length];
+        }
         if (mode === 'ss') return SS_COLORS.c;
         return hslToHex((1 - frac) * 240, 0.9, 0.5);
     };

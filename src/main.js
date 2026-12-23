@@ -269,6 +269,7 @@ const BINDINGS = [
     ['ribbonColorMode',   'ribbonColorMode',    v => v],
     ['ribbonColor',       'ribbonColor',        v => v],
     ['cartoonStyle',      'cartoonStyle',       v => v],
+    ['chainPalette',      'chainPalette',       v => v],
     ['showLabels',        'showLabels',         v => v],
     ['background',        'background',         v => v],
 
