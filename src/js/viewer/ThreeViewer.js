@@ -1213,7 +1213,7 @@ export class ThreeViewer {
         // smooth in print-resolution exports (20×20 / 8×40 facetted badly).
         const shellGeo = new THREE.SphereGeometry(1, 40, 40);
         const ringGeo = new THREE.TorusGeometry(1.0, 0.03, 16, 64);
-        const ringMat = new THREE.MeshStandardMaterial({ color: style.ringColor || '#aaaaaa', roughness: 0.3, metalness: 0.1 });
+        const ringMat = new THREE.MeshStandardMaterial({ color: style.ringColor || '#e8e8e8', roughness: 0.3, metalness: 0.1 });
 
         const shells = [];   // { M, color, key, atom }
         const rings = [];    // { Mr }

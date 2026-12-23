@@ -67,7 +67,7 @@ export const DEFAULT_STYLE = {
     ellipsoidOpacity: 1.0,     // opaque shells by default (WebXTL / publication style)
     ellipsoidOutline: true,
     ortepStyle: false,          // classical hatched-ellipsoid ORTEP look (3D viewer)
-    ringColor: '#aaaaaa',      // ribbon-ring colour on the ellipsoids (WebXTL grey)
+    ringColor: '#e8e8e8',      // ribbon-ring colour on the ellipsoids (near-white)
 
     // --- labels ---------------------------------------------------------------
     showLabels: 'cif',         // none | element | cif  (cif = deposited atom label)
