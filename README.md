@@ -1,8 +1,14 @@
 # molVUE
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-blue.svg)](LICENSE)
+
 **Molecular viewer for SC-XRD and protein structures.**
 Interactive WebGL viewing and publication-quality SVG/PNG figures, entirely
 in the browser — a PyMOL/Mercury-style alternative with no install.
+
+| Default molecule (ball & stick, CIF labels) | Protein cartoon (spectrum palette) |
+| --- | --- |
+| ![molVUE — default molecule](docs/molecule.png) | ![molVUE — protein cartoon](docs/protein.png) |
 
 Three output paths share one structure/style pipeline:
 
@@ -337,4 +343,6 @@ npm test        # headless pipeline test; writes SVGs to tests/output/
 
 ## License
 
-MITNC-1.0 (MIT Non-Commercial License) © 2026 Denis Spasyuk
+MITNC-1.0 — MIT + NO CLAUDE License © 2026 Denis Spasyuk. See [LICENSE](LICENSE)
+for the full terms (non-commercial use free; commercial use requires a
+separate written license).
