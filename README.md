@@ -26,8 +26,10 @@ Four output paths share one structure/style pipeline:
 - **Metalloprotein active sites** — in cartoon mode the metal centre and
   its coordination shell are drawn on top of the ribbon: metal ions, the
   residues they sit in (e.g. Cr chelates) and the residues of donor atoms
-  (N/O/S within 2.8 Å) appear as ball & stick, with dashed metal→donor
-  coordination bonds. Toggleable via *Metal environment* in the Atoms card.
+  (N/O/S within 2.8 Å) appear as small ball & stick with the metal as one
+  larger ball, and the metal→donor coordination bonds (including those to
+  the metal's own chelating ligand) as bold red dashes. Toggleable via
+  *Metal environment* in the Atoms card.
 - **Fetch by entry id** — the Structure card pulls CIF files straight from
   the RCSB PDB (`files.rcsb.org`, CORS-enabled) or the Crystallography Open
   Database (`crystallography.net`, via a dev-server proxy — the COD server
@@ -277,6 +279,7 @@ view.setStyle(mv.style);
 | `setStyle(partial)` | merge style options and rebuild |
 | `setProjection('perspective' \| 'orthographic')` | switch camera |
 | `resetView()` | re-frame the structure (also stops/unwinds any spin) |
+| `recenterView(point?)` | recentre on a world point (or the molecule), keeping orientation and zoom (middle click) |
 | `startSpin({axis, speed, direction})` | live turntable spin about X/Y/Z through the centre of mass |
 | `stopSpin()` / `isSpinning()` | stop a live spin / query it |
 | `beginSpinCapture(axis, direction)` / `setSpinAngle(rad)` / `endSpinCapture()` | frame-accurate spin capture (GIF export path) |
@@ -293,7 +296,10 @@ view.setStyle(mv.style);
 
 Rotation uses TrackballControls: the molecule can be spun continuously in any
 direction (no pole clamping). Click selects; Shift/Ctrl-click toggles;
-Shift+drag box-selects a group of atoms.
+Shift+drag box-selects a group of atoms. Left-drag rotates, right-drag pans,
+middle-drag zooms; a middle *click* (no drag) recentres the view keeping the
+current orientation and zoom — on an atom or ribbon it centres on the picked
+point, on empty space on the molecule itself.
 
 ## Colour schemes
 

@@ -180,6 +180,28 @@ export class ThreeViewer {
         // inspecting structures. 0.5 gives a gentle ~12% step per notch.
         this.controls.zoomSpeed = 0.5;
 
+        // Middle *click* (no drag) recentres the view: on an atom/ribbon it
+        // centres on the picked point, on empty space on the molecule itself.
+        // TrackballControls uses the middle button for zoom *drags*, so a
+        // press-and-release that barely moves is free to act as a recentre
+        // shortcut; preventDefault keeps the browser's middle-click autoscroll
+        // bubble away. The 10 px radius tolerates hand tremor on real clicks.
+        let midDown = null;
+        const dom = this.renderer.domElement;
+        dom.addEventListener('mousedown', (e) => {
+            if (e.button !== 1) return;
+            e.preventDefault();
+            midDown = [e.clientX, e.clientY];
+        });
+        dom.addEventListener('mouseup', (e) => {
+            if (e.button !== 1 || !midDown) return;
+            const dx = e.clientX - midDown[0];
+            const dy = e.clientY - midDown[1];
+            midDown = null;
+            if (dx * dx + dy * dy > 100) return;   // was a drag
+            this.recenterView(this._pickPoint(e.clientX, e.clientY));
+        });
+
         // Key + fill + ambient. The fill from the opposite side lifts the
         // shadow side so ribbons read as satin rather than flat matte; the
         // sum stays ≤1.0 on fully-lit faces to avoid washing colours out.
@@ -526,6 +548,37 @@ export class ThreeViewer {
     renderFrame() {
         this.renderer.render(this.scene, this.camera);
         return this;
+    }
+
+    /**
+     * Recentre the view on the molecule, keeping orientation and zoom. The
+     * model's centre of mass is pinned to the world origin by
+     * _applyCenterPivot(), so recentring moves the orbit target back to the
+     * origin while preserving the camera offset (view direction + distance).
+     * Bound to a middle click on the viewer (see the constructor).
+     */
+    recenterView(point) {
+        const t = this.controls.target;
+        const off = this.camera.position.clone().sub(t);
+        if (point) t.copy(point); else t.set(0, 0, 0);
+        this.camera.position.copy(t).add(off);
+        this.controls.update();
+        return this;
+    }
+
+    // World-space point under (clientX, clientY), or null on empty space.
+    // Same raycast as the click-selection, without touching the selection.
+    _pickPoint(clientX, clientY) {
+        if (!this._raycaster) return null;
+        const el = this.renderer.domElement;
+        const rect = el.getBoundingClientRect();
+        this._mouse.set(
+            ((clientX - rect.left) / rect.width) * 2 - 1,
+            -((clientY - rect.top) / rect.height) * 2 + 1);
+        this.scene.updateMatrixWorld(true);
+        this._raycaster.setFromCamera(this._mouse, this.camera);
+        const hits = this._raycaster.intersectObjects(this._pickables, false);
+        return hits.length ? hits[0].point : null;
     }
 
     /** Reset the camera to the default orientation and re-frame. */
@@ -1023,13 +1076,16 @@ export class ThreeViewer {
 
     // --- mesh builders ---------------------------------------------------------------
 
-    _buildAtoms(atoms, atomColor, style, hideWithEllipsoids) {
+    _buildAtoms(atoms, atomColor, style, hideWithEllipsoids, radiusOf) {
         // One instanced mesh with per-instance colour: element-based schemes
         // and the per-atom rainbow scheme both fit, and the whole point cloud
         // stays a single draw call.
         const list = [];
         for (const a of atoms) {
-            const r = sphereRadius(a, style);
+            // radiusOf(a) (optional) overrides the per-atom size — used by
+            // the metal-environment pass to draw metals as big balls.
+            const r = radiusOf ? (radiusOf(a) ?? sphereRadius(a, style))
+                               : sphereRadius(a, style);
             if (r <= 0) continue;
             if (hideWithEllipsoids && (a.aniso || a.anisoOrth || a.uiso > 0)) continue;
             list.push({ a, r, c: atomColor(a) });
@@ -1187,7 +1243,9 @@ export class ThreeViewer {
             envRes.add(rKey(m));
             for (const a of atoms) {
                 if (a === m || !DONORS.has(a.element)) continue;
-                if (rKey(a) === rKey(m) || a.resName === 'HOH') continue;
+                // Donors inside the metal's own residue (a chelating ligand)
+                // count too — the metal must stay connected to its ligand.
+                if (a.resName === 'HOH') continue;
                 const d = Math.hypot(a.cart[0] - m.cart[0],
                                      a.cart[1] - m.cart[1],
                                      a.cart[2] - m.cart[2]);
@@ -1216,19 +1274,65 @@ export class ThreeViewer {
             .filter(b => !metalSet.has(envAtoms[b.a]) && !metalSet.has(envAtoms[b.b]))
             .map(b => ({ A: envAtoms[b.a], B: envAtoms[b.b] }));
 
-        // Chunkier than the plain ball & stick sizes: the shell has to read
-        // clearly next to the ribbon at whole-protein zooms. The style is
-        // posed as ballstick because sphereRadius() keys off the
-        // representation (the ribbon branch returns a label keep-out dot).
+        // Small balls on the regular atoms (stick-like, so the shell reads as
+        // a fine detail next to the ribbon) with the metal as one prominent
+        // larger ball. The style is posed as ballstick because sphereRadius()
+        // keys off the representation (the ribbon branch returns a label
+        // keep-out dot); the metal override goes through radiusOf().
+        const as = style.atomScale ?? 0.3;
         const envStyle = {
             ...style,
             representation: 'ballstick',
-            atomScale: (style.atomScale ?? 0.3) * 1.5,
-            bondWidth: (style.bondWidth ?? 0.1) * 2,
+            atomScale: as * 0.6,
+            bondWidth: (style.bondWidth ?? 0.1) * 1.2,
         };
-        this._buildAtoms(envAtoms, atomColor, envStyle, false);
+        this._buildAtoms(envAtoms, atomColor, envStyle, false,
+            (a) => (METALS.has(a.element) ? as * 2.2 : null));
         this._buildBonds(solid, atomColor, envStyle, style.bondStyle === 'uniform');
-        if (coord.length) this._buildDashedContacts(coord, style);
+        this._buildCoordDashes(coord);
+    }
+
+    // Coordination bonds as dashed cylinders: the 1 px dashed lines used for
+    // symmetry contacts are too faint to read at whole-protein zooms, so the
+    // metal's coordination sphere gets bold red dashes instead.
+    _buildCoordDashes(contacts) {
+        if (!contacts.length) return;
+        const radius = 0.06;
+        const dash = 0.22, gap = 0.14;
+        const a = new THREE.Vector3();
+        const b = new THREE.Vector3();
+        const dir = new THREE.Vector3();
+        const up = new THREE.Vector3(0, 1, 0);
+        const dummy = new THREE.Object3D();
+        const segs = [];
+        for (const { A, B } of contacts) {
+            a.set(A.cart[0], A.cart[1], A.cart[2]);
+            b.set(B.cart[0], B.cart[1], B.cart[2]);
+            dir.subVectors(b, a);
+            const len = dir.length();
+            if (len < 1e-6) continue;
+            dir.normalize();
+            for (let t = 0; t + dash <= len; t += dash + gap) {
+                segs.push([a.clone().addScaledVector(dir, t),
+                           a.clone().addScaledVector(dir, t + dash)]);
+            }
+        }
+        if (!segs.length) return;
+        const geo = new THREE.CylinderGeometry(radius, radius, 1, 8, 1, true);
+        const mat = new THREE.MeshBasicMaterial({ color: '#c62828' });
+        const mesh = new THREE.InstancedMesh(geo, mat, segs.length);
+        const d = new THREE.Vector3();
+        segs.forEach(([p1, p2], i) => {
+            d.subVectors(p2, p1);
+            const len = d.length();
+            dummy.position.addVectors(p1, p2).multiplyScalar(0.5);
+            dummy.quaternion.setFromUnitVectors(up, d.normalize());
+            dummy.scale.set(1, len, 1);
+            dummy.updateMatrix();
+            mesh.setMatrixAt(i, dummy.matrix);
+        });
+        mesh.instanceMatrix.needsUpdate = true;
+        this.group.add(mesh);
     }
 
     _buildDashedContacts(contacts, style) {
