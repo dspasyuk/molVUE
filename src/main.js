@@ -358,6 +358,16 @@ function applyBinding(id, key, parse) {
 
 for (const [id, key, parse] of BINDINGS) applyBinding(id, key, parse);
 
+// Selecting a chain palette implies chain colouring: if the ribbon colour
+// mode is not 'chain', switch to it so the palette takes effect immediately
+// (otherwise the choice would silently do nothing in rainbow/ss/uniform).
+$('chainPalette').addEventListener('change', (e) => {
+    if (e.target.value === 'classic' || mv.style.ribbonColorMode === 'chain') return;
+    mv.setStyle({ ribbonColorMode: 'chain' });
+    $('ribbonColorMode').value = 'chain';
+    refresh();
+});
+
 // Ellipsoid probability dropdown ↔ style.ellipsoidScale (mapping above). The
 // dropdown offers the conventional ORTEP levels (30/50/70 %); the style keeps
 // the size factor used by both renderers.
