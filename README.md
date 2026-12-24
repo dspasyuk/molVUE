@@ -110,6 +110,66 @@ mv.downloadSVG('figure.svg');
 - **Packaged as a library** — `npm install molvue`; the SVG path is
   dependency-free, the WebGL viewer takes `three` as a peer dependency.
 
+## Gallery
+
+Ready-made looks and colour palettes, rendered with the WebGL viewer. The
+cartoon presets and chain palettes use the 2Z68 metalloprotein dimer; the
+atoms-and-bonds presets use the bundled sample molecule.
+
+### Looks presets
+
+**Cartoon styles**
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/presets/pretty.png" width="200"><br><b>pretty</b><br>angular, faceted cartoon</td>
+    <td align="center"><img src="docs/presets/publication.png" width="200"><br><b>publication</b><br>smooth ribbon</td>
+    <td align="center"><img src="docs/presets/technical.png" width="200"><br><b>technical</b><br>cartoon + bond hairlines</td>
+    <td align="center"><img src="docs/presets/b_factor_putty.png" width="200"><br><b>b factor putty</b><br>radius follows the B factor</td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/presets/wire.png" width="200"><br><b>wire</b><br>wireframe cartoon</td>
+    <td align="center"><img src="docs/presets/spring.png" width="200"><br><b>spring</b><br>coiled helices</td>
+    <td align="center"><img src="docs/presets/cylinders.png" width="200"><br><b>cylinders</b><br>cylinder cartoon</td>
+    <td align="center"><img src="docs/presets/contour_cartoon.png" width="200"><br><b>contour cartoon</b><br>flat colours + outline</td>
+  </tr>
+</table>
+
+**Atoms &amp; bonds**
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/presets/space_filling.png" width="240"><br><b>space filling</b><br>van der Waals spheres</td>
+    <td align="center"><img src="docs/presets/illustrated_atoms.png" width="240"><br><b>illustrated atoms</b><br>toon-outlined spheres</td>
+  </tr>
+</table>
+
+### Chain palettes
+
+By-chain colouring with the built-in palettes (plus the classic RCSB-style
+set), on 2Z68.
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/palettes/classic.png" width="200"><br><b>classic</b><br>RCSB-style</td>
+    <td align="center"><img src="docs/palettes/vivid.png" width="200"><br><b>vivid</b></td>
+    <td align="center"><img src="docs/palettes/deep.png" width="200"><br><b>deep</b></td>
+    <td align="center"><img src="docs/palettes/pastel.png" width="200"><br><b>pastel</b></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/palettes/soft.png" width="200"><br><b>soft</b></td>
+    <td align="center"><img src="docs/palettes/colorblind.png" width="200"><br><b>colorblind</b><br>Okabe–Ito / Tol</td>
+    <td align="center"><img src="docs/palettes/nord.png" width="200"><br><b>nord</b></td>
+    <td align="center"><img src="docs/palettes/dracula.png" width="200"><br><b>dracula</b></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/palettes/catppuccin.png" width="200"><br><b>catppuccin</b></td>
+    <td align="center"><img src="docs/palettes/chimerax.png" width="200"><br><b>chimerax</b><br>ChimeraX models 1–10</td>
+    <td align="center"><img src="docs/palettes/halo.png" width="200"><br><b>halo</b></td>
+    <td align="center"><img src="docs/palettes/neon.png" width="200"><br><b>neon</b></td>
+  </tr>
+</table>
+
 ## Demo app
 
 ```bash
