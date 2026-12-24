@@ -893,7 +893,11 @@ export class ThreeViewer {
         // 2. bonds (same detector/modes as the SVG pipeline). Point clouds and
         //    cartoons draw no bonds, so skip detection entirely — on a large
         //    protein this saves a full O(N) neighbour search on every rebuild.
-        const noBonds = style.representation === 'points' || style.representation === 'ribbon';
+        //    Exception: the 'technical' preset (wireOverlay) draws the bonds as
+        //    hairlines over the cartoon, so it must run detection even in
+        //    ribbon mode or the overlay would have nothing to draw.
+        const noBonds = (style.representation === 'points' || style.representation === 'ribbon')
+            && !style.wireOverlay;
         const bondAtoms = noBonds ? []
             : atoms.map(a => ({ element: a.element, x: a.cart[0], y: a.cart[1], z: a.cart[2] }));
         let bonds = bondAtoms.length > 1
@@ -1006,11 +1010,19 @@ export class ThreeViewer {
             // --- cartoon: one merged ribbon mesh along the backbone --------
             this._buildRibbon(atoms, style);
             // 'technical' preset: the cartoon plus every bond as a hairline.
+            // The overlay is drawn depth-test-off so the hairlines read through
+            // the ribbon — otherwise they sit inside the cartoon and the preset
+            // is indistinguishable from a plain publication cartoon.
             if (style.wireOverlay) {
-                const solid = bonds.filter(b =>
-                    !(style.symmetryBonds && atoms[b.a].molTag !== atoms[b.b].molTag));
+                // bonds are {a, b} index pairs; _buildBonds wants {A, B} atom
+                // objects (the atom path converts them the same way).
+                const solid = [];
+                for (const b of bonds) {
+                    if (style.symmetryBonds && atoms[b.a].molTag !== atoms[b.b].molTag) continue;
+                    solid.push({ A: atoms[b.a], B: atoms[b.b] });
+                }
                 this._buildBonds(solid, atomColor,
-                    { ...style, representation: 'wire', bondWidth: 0.06 }, false);
+                    { ...style, representation: 'wire', bondWidth: 0.06, overlay: true }, false);
             }
             // Metalloproteins: the cartoon alone hides the HETATM metal and
             // its coordination shell — draw them as ball & stick on top.
@@ -1220,8 +1232,20 @@ export class ThreeViewer {
         const geo = new THREE.BufferGeometry();
         geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
         geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-        const mat = new THREE.LineBasicMaterial({ vertexColors: true });
-        this.group.add(new THREE.LineSegments(geo, mat));
+        // The wireOverlay (technical preset) draws its hairlines in the
+        // transparent pass, depth-test-off and with a high renderOrder, so the
+        // lines read on top of the cartoon instead of hiding inside it; a plain
+        // wireframe keeps normal depth behaviour.
+        const overlay = !!style.overlay;
+        const mat = new THREE.LineBasicMaterial({
+            vertexColors: true,
+            depthTest: !overlay,
+            depthWrite: !overlay,
+            transparent: overlay,
+        });
+        const lines = new THREE.LineSegments(geo, mat);
+        if (overlay) lines.renderOrder = 10;
+        this.group.add(lines);
     }
 
     // Cartoon metal-environment pass (metalloproteins). The ribbon alone
@@ -1965,14 +1989,43 @@ export class ThreeViewer {
         if (dir.lengthSq() < 1e-9) dir.set(0, 0, 1);
         dir.normalize();
 
+        // Fit the model's silhouette — the extent of all atoms projected onto
+        // the camera's right/up axes — rather than its bounding sphere. The
+        // sphere fit leaves elongated structures (or structures whose outer
+        // atoms stretch along the view direction) tiny in the frame; the
+        // silhouette fills the viewport for any shape. Falls back to the
+        // sphere radius when there are no atoms yet.
+        let halfW = 0, halfH = 0;
+        const atoms = this._currentAtoms;
+        if (atoms && atoms.length) {
+            const right = new THREE.Vector3(1, 0, 0).applyQuaternion(this.camera.quaternion);
+            const up = new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion);
+            const q = this.group.quaternion;
+            const p = new THREE.Vector3();
+            for (const a of atoms) {
+                p.set(a.cart[0], a.cart[1], a.cart[2])
+                 .applyQuaternion(q).add(this.group.position);
+                const u = Math.abs(p.dot(right));
+                const v = Math.abs(p.dot(up));
+                if (u > halfW) halfW = u;
+                if (v > halfH) halfH = v;
+            }
+        }
+        if (halfW <= 0 && halfH <= 0) halfW = halfH = radius;
+        const PAD = 1.15;   // breathing room + visual radius of outer atoms
+        const el = this.renderer.domElement;
+        const aspect = (el.clientWidth || 1) / (el.clientHeight || 1);
+
         if (this.camera.isPerspectiveCamera) {
             const vFov = this.camera.fov * Math.PI / 180;
-            const hFov = 2 * Math.atan(Math.tan(vFov / 2) * this.camera.aspect);
-            const dist = radius / Math.sin(Math.min(vFov, hFov) / 2) * 1.05;
+            const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
+            const dist = Math.max(
+                halfH * PAD / Math.tan(vFov / 2),
+                halfW * PAD / Math.tan(hFov / 2));
             this.camera.position.copy(dir.multiplyScalar(dist));
             this._frustumSize = radius * 2.2;
         } else {
-            this._frustumSize = radius * 2.2;
+            this._frustumSize = Math.max(halfH, halfW / aspect) * 2 * PAD;
             this.camera.position.copy(dir.multiplyScalar(radius * 3));
         }
         this.controls.target.set(0, 0, 0);
