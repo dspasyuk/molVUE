@@ -113,8 +113,7 @@ mv.downloadSVG('figure.svg');
 ## Gallery
 
 Ready-made looks and colour palettes, rendered with the WebGL viewer. The
-cartoon presets and chain palettes use the 2Z68 metalloprotein dimer; the
-atoms-and-bonds presets use the bundled sample molecule.
+cartoon presets and chain palettes use the 2Z68 metalloprotein dimer.
 
 ### Looks presets
 
@@ -132,15 +131,6 @@ atoms-and-bonds presets use the bundled sample molecule.
     <td align="center"><img src="docs/presets/spring.png" width="200"><br><b>spring</b><br>coiled helices</td>
     <td align="center"><img src="docs/presets/cylinders.png" width="200"><br><b>cylinders</b><br>cylinder cartoon</td>
     <td align="center"><img src="docs/presets/contour_cartoon.png" width="200"><br><b>contour cartoon</b><br>flat colours + outline</td>
-  </tr>
-</table>
-
-**Atoms &amp; bonds**
-
-<table>
-  <tr>
-    <td align="center"><img src="docs/presets/space_filling.png" width="240"><br><b>space filling</b><br>van der Waals spheres</td>
-    <td align="center"><img src="docs/presets/illustrated_atoms.png" width="240"><br><b>illustrated atoms</b><br>toon-outlined spheres</td>
   </tr>
 </table>
 
