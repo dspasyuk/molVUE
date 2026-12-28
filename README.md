@@ -10,6 +10,24 @@ in the browser — a PyMOL/Mercury-style alternative with no install.
 | --- | --- |
 | ![molVUE — default molecule](docs/molecule.png) | ![molVUE — protein cartoon](docs/protein.png) |
 
+## Gallery
+
+**Publication figure** — vector SVG export (rasterised preview below; the
+crisp vector source is [`images/Spasyuk-20091.svg`](images/Spasyuk-20091.svg)):
+
+![molVUE — publication figure (SVG export)](images/Spasyuk-20093.png)
+
+**Protein cartoon** — 2GTL (Lumbricus erythrocruorin) rendered as a smooth
+cartoon with the spectrum palette:
+
+![molVUE — 2GTL protein cartoon](images/2GTL3.png)
+
+**Loop animation** — one full 360° turntable spin of 2GTL, recorded in-app as
+WebM (lossless APNG and animated GIF are also available from the Animation
+card):
+
+<video src="images/2GTL4.webm" controls loop muted playsinline width="640"></video>
+
 Four output paths share one structure/style pipeline:
 
 - **Interactive WebGL viewer** (`ThreeViewer`) — WebXTL's visual model: lit
