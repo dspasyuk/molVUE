@@ -28,6 +28,12 @@ card):
 
 <video src="images/2GTL4.webm" controls loop muted playsinline width="640"></video>
 
+**2GTL structure reference:** Royer Jr., W.E., Sharma, H., Strand, K.,
+Knapp, J.E. & Bhyravbhatla, B. (2006). *Lumbricus erythrocruorin at 3.5 Å
+resolution: architecture of a megadalton respiratory complex.* **Structure**
+14, 1167–1177. DOI: [10.1016/j.str.2006.05.011](https://doi.org/10.1016/j.str.2006.05.011)
+· PDB: [2GTL](https://www.rcsb.org/structure/2GTL).
+
 Four output paths share one structure/style pipeline:
 
 - **Interactive WebGL viewer** (`ThreeViewer`) — WebXTL's visual model: lit
