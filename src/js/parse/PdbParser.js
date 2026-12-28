@@ -62,7 +62,7 @@ export class PdbParser {
             const rec = line.substring(0, 6);
             if (rec === 'ATOM  ' || rec === 'HETATM') {
                 if (this.data.atoms.length >= maxAtoms) { this.data.truncated = true; continue; }
-                this._parseAtom(line, cartToFrac);
+                this._parseAtom(line, cartToFrac, rec === 'HETATM');
             } else if (rec === 'ANISOU') {
                 this._parseAnisou(line, anisoBySerial);
             } else if (rec === 'HELIX ') {
@@ -175,7 +175,7 @@ export class PdbParser {
         return v === 1 ? '' : String(v);
     }
 
-    _parseAtom(line, cartToFrac) {
+    _parseAtom(line, cartToFrac, het = false) {
         const name = line.substring(12, 16).trim();
         const altLoc = line.charAt(16);
         if (altLoc !== ' ' && altLoc !== 'A' && altLoc !== '1') return;
@@ -215,6 +215,10 @@ export class PdbParser {
             chain: line.charAt(21).trim(),
             resSeq: parseInt(line.substring(22, 26), 10) || 0,
             ss: 'c',   // secondary structure: h helix / e strand / c coil
+            // HETATM record: ligand / ion / solvent residue. The cartoon
+            // representation draws these as ball & stick on top of the ribbon
+            // (see SceneBuilder / ThreeViewer `showLigands`).
+            het,
         });
     }
 

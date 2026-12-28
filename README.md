@@ -73,7 +73,7 @@ mv.downloadSVG('figure.svg');
 - **WebGL viewer (WebXTL look)** — instanced lit spheres and cylinder bonds,
   uniform radii with H × 0.6, split- or uniform-colour bonds, dashed symmetry
   contacts, thermal ellipsoids with ribbon rings, screen-constant sprite
-  labels, unit-cell wireframe, a/b/c axis triad, symmetry-element display
+  labels, unit-cell wireframe, symmetry-element display
   (screw axes, inversion centres, mirror/glide planes).
 - **Classical ORTEP style** — one checkbox turns the ellipsoids into the
   hatched, outlined line-art look of classic ORTEP-III figures (screen-space
@@ -91,9 +91,16 @@ mv.downloadSVG('figure.svg');
 - **Atom picking & selection** — click to select, Shift/Ctrl-click to toggle,
   **Shift+drag box-select** of atom groups; hide, hide element, isolate or
   show everything again. Selection and hidden state survive every style change.
-- **Label placement** — greedy collision-avoiding placement with adjustable
-  distance and size; optionally hide hydrogen labels, or hide labels on the
-  selected atoms / on all atoms (`hideLabelsOn`).
+- **Label placement** — automatic, publication-ready placement with
+  adjustable distance and size; optionally hide hydrogen labels, or hide
+  labels on the selected atoms / on all atoms (`hideLabelsOn`). The
+  optimiser searches directions and escape distances (capped at ~one label
+  width beyond the preferred spot, so every label stays beside its atom),
+  scores candidates by the fraction of the label's area they would cover
+  with atoms, bonds and other labels, and re-places whatever still
+  overlaps. With leader lines on (default; toggle `labelLeaders`), every
+  label is tied back to its atom by a thin line, so displaced labels stay
+  unambiguous; only labels sitting on their atom (distance 0) need none.
 - **Formats** — CIF1 (small-molecule / COD), CIF2 / PDBx-mmCIF (RCSB, incl.
   cryo-EM entries with dummy cells), PDB (with `ANISOU` thermal parameters).
 - **Symmetry** — full symmetry expansion from `_symmetry_equiv_pos_as_xyz`
@@ -262,7 +269,8 @@ dependency (`>=0.160`): install it in the host app and serve it from there.
 | `colorScheme` | `'classic'` | see [colour schemes](#colour-schemes) |
 | `colorMap` | `null` | per-element colour overrides `{ S: '#ff8000' }` |
 | `bondColor` | `'#888888'` | uniform-mode bond colour (black-carbon schemes default to black sticks unless overridden) |
-| `ringColor` | `'#aaaaaa'` | ribbon rings on the thermal ellipsoids |
+| `ringColor` | `'#cdcdcd'` | ribbon rings on the thermal ellipsoids (unlit, renders exactly as set) |
+| `showRings` | `true` | draw the WebXTL-style ribbon rings on thermal ellipsoids |
 | `cellColor` | `'#404040'` | unit-cell wireframe |
 | `labelColor` | `'#000000'` | atom-label ink (3D viewer and SVG export) |
 | `depthShade` | `0.45` | 0–1 darkening of distant atoms |
@@ -285,7 +293,7 @@ dependency (`>=0.160`): install it in the host app and serve it from there.
 | --- | --- | --- |
 | `ellipsoidScale` | `1.2` | size factor (≈1.2 ≈ 50 % probability surfaces) |
 | `ellipsoidOpacity` | `1.0` | fill opacity |
-| `ellipsoidOutline` | `true` | dark outline stroke |
+| `ellipsoidOutline` | `true` | dark outline stroke around each ellipsoid shell (SVG export only) |
 | `ortepStyle` | `false` | classical hatched-ellipsoid ORTEP line-art look (WebGL viewer) |
 
 **Labels & figure**
@@ -293,15 +301,15 @@ dependency (`>=0.160`): install it in the host app and serve it from there.
 | option | default | meaning |
 | --- | --- | --- |
 | `showLabels` | `'cif'` | `none` · `element` (symbols) · `cif` (deposited labels C1, O2…) |
-| `labelSize` | `11` | px |
+| `labelSize` | `20` | px |
 | `labelDistance` | `4` | px gap between atom edge and label |
+| `labelLeaders` / `leaderWidth` | `true` / `0.7` | leader line from each displaced label to its atom; thickness in px (3D view + SVG export) |
 | `labelOptimize` | `true` | greedy collision-avoiding placement |
 | `hideHydrogenLabels` | `false` | skip labels on H atoms |
 | `hideLabelsOn` | `'none'` | `none` · `selected` (hide labels on the selected atoms, viewer only — updates live) · `all` (hide every label, SVG export included) |
 | `showCell` / `cellWidth` | `false` / `1.4` | unit-cell wireframe; like WebXTL, symmetry expansion and clipping follow this flag, so the default view is the deposited atoms (a single molecule) |
-| `showAxes` | `true` | a/b/c triad in the corner |
 | `supercell` | `[0,0,0]` | `[na,nb,nc]` neighbour cells on each side |
-| `clip` | `true` | clip drawing to the (super)cell boundary |
+| `clip` | `true` | draw the (super)cell content as whole molecules: every molecule whose centre lies inside the box is drawn complete (no sliced fragments / lone atoms at the faces) |
 | `background` | `'#ffffff'` | canvas background (`'none'` for transparent) |
 | `symmetry` | auto | `'none'`, an array of op strings, or auto from the file |
 

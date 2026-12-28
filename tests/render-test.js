@@ -1,13 +1,15 @@
 // Headless smoke test: parse samples, build scenes, write SVG files.
 // Run with: node tests/render-test.js
 
-import { writeFileSync, mkdirSync } from 'node:fs';
+import { writeFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
 import { MolVue } from '../src/js/MolVue.js';
+import { Camera } from '../src/js/render/Camera.js';
 import { buildRibbon, buildNucleic } from '../src/js/render/Ribbon.js';
 import { eigenSymmetric3x3 } from '../src/js/core/Eigen.js';
 import { setPngDpi } from '../src/js/core/PngDpi.js';
 import { schemeColor, ElementData, luminance, rainbowColor } from '../src/js/core/ElementData.js';
+import { labelOffset } from '../src/js/render/SceneBuilder.js';
 
 mkdirSync('tests/output', { recursive: true });
 
@@ -139,10 +141,148 @@ console.log('label colour');
     mv.load(benzene());
     mv.setStyle({ representation: 'sticks', showLabels: 'element' });
     const svg = mv.render();
-    check('default label ink is black', svg.includes('stroke-linejoin="round" fill="#000000"'));
+    const labelGroup = (svg.match(/<g [^>]*text-anchor="middle"[^>]*>/) || [''])[0];
+    check('default label ink is black', /fill="#000000"/.test(labelGroup));
+    check('label group carries a white halo',
+        /stroke="#ffffff"/.test(labelGroup) && /paint-order="stroke"/.test(labelGroup));
     mv.setStyle({ labelColor: '#cc0000' });
-    check('svg label group uses style.labelColor',
-        mv.render().includes('stroke-linejoin="round" fill="#cc0000"'));
+    const redGroup = (mv.render().match(/<g [^>]*text-anchor="middle"[^>]*>/) || [''])[0];
+    check('svg label group uses style.labelColor', /fill="#cc0000"/.test(redGroup));
+}
+
+// --- 1d. Label distance semantics ---------------------------------------------
+// 0 = label on the atom; ≥4 = px gap between atom edge and label edge.
+console.log('label distance');
+{
+    check('distance 0 puts the label on the atom', labelOffset(8, 6, 0) === 0);
+    check('distance >= 4 is the atom-edge to label-edge gap',
+        labelOffset(8, 6, 4) === 18 && labelOffset(8, 6, 10) === 24);
+    check('ramp is continuous at the default',
+        Math.abs(labelOffset(8, 6, 4) - (8 + 6 + 4) * (4 / 4)) < 1e-9);
+    check('ramp stays inside the atom below the default',
+        labelOffset(8, 6, 1) < 8 && labelOffset(8, 6, 3) > labelOffset(8, 6, 1));
+}
+
+// --- 1e. Label placement optimisation ------------------------------------------
+// On a dense structure the optimised pass must overlap its labels far less
+// than the fixed radial placement (bundled example CIF, 51 atoms).
+console.log('label placement');
+{
+    const cif = readFileSync(new URL('../src/assets/example.cif', import.meta.url), 'utf8');
+    const overlapMass = (svg) => {
+        const size = 14;
+        const ls = [...svg.matchAll(/<text x="(-?[\d.]+)" y="(-?[\d.]+)">([^<]*)<\/text>/g)]
+            .map(m => ({ x: +m[1], y: +m[2], t: m[3] }));
+        let mass = 0;
+        for (let i = 0; i < ls.length; i++)
+            for (let j = i + 1; j < ls.length; j++) {
+                const hw = size * (0.3 + 0.16 * ls[i].t.length);
+                const hh = size * 0.55 + 1;
+                const ox = hw + size * (0.3 + 0.16 * ls[j].t.length) -
+                    Math.abs(ls[i].x - ls[j].x);
+                const oy = hh * 2 - Math.abs(ls[i].y - ls[j].y);
+                if (ox > 0 && oy > 0) mass += ox * oy / (hw * hh);
+            }
+        return { mass, n: ls.length };
+    };
+    const render = (optimize) => {
+        const mv = new MolVue({ width: 900, height: 700 });
+        mv.load(cif);
+        mv.setStyle({ representation: 'ballstick', showLabels: 'cif',
+                      labelSize: 14, labelOptimize: optimize });
+        return overlapMass(mv.render());
+    };
+    const fixed = render(false);
+    const opt = render(true);
+    check('optimised pass emits every label', opt.n === fixed.n && opt.n > 40,
+        `fixed ${fixed.n} vs opt ${opt.n}`);
+    check('optimised placement overlaps far less than fixed radial',
+        opt.mass < fixed.mass * 0.5, `fixed ${fixed.mass} vs opt ${opt.mass}`);
+    // Leader lines: displaced labels get one back to their atom; labels
+    // sitting on the atom need none.
+    const mvL = new MolVue({ width: 900, height: 700 });
+    mvL.load(cif);
+    mvL.setStyle({ representation: 'ballstick', showLabels: 'cif', labelDistance: 40 });
+    mvL.render();
+    check('every displaced label gets a leader line',
+        mvL.lastScene.leaders.length === mvL.lastScene.labels.length,
+        `${mvL.lastScene.leaders.length} leaders / ${mvL.lastScene.labels.length} labels`);
+    const mvN = new MolVue({ width: 900, height: 700 });
+    mvN.load(cif);
+    mvN.setStyle({ representation: 'ballstick', showLabels: 'cif', labelDistance: 0 });
+    mvN.render();
+    check('labels on the atom need no leader',
+        mvN.lastScene.leaders.length === 0,
+        `got ${mvN.lastScene.leaders.length}`);
+    // Consistency: with leader lines on, every label at the default distance
+    // gets one too; the toggle switches them all off.
+    const mvC = new MolVue({ width: 900, height: 700 });
+    mvC.load(cif);
+    mvC.setStyle({ representation: 'ballstick', showLabels: 'cif' });
+    mvC.render();
+    check('leader lines are consistent at the default distance',
+        mvC.lastScene.leaders.length === mvC.lastScene.labels.length,
+        `${mvC.lastScene.leaders.length} leaders / ${mvC.lastScene.labels.length} labels`);
+    mvC.setStyle({ labelLeaders: false });
+    mvC.render();
+    check('leader lines toggle off completely',
+        mvC.lastScene.leaders.length === 0,
+        `got ${mvC.lastScene.leaders.length}`);
+}
+
+// --- 1f. Export view basis (WYSIWYG orientation sync) ---------------------------
+// The app mirrors the WebGL viewer's pose into the SVG pipeline via
+// ThreeViewer.getViewBasis() → mv.setView({ basis }) → Camera.setBasis().
+// A regression once made every export come out in the default view no matter
+// how the model was rotated, so pin the basis math and the end-to-end effect.
+console.log('export view basis sync');
+{
+    // setBasis(right, up, view) of an azimuth/elevation pose must project
+    // exactly like the equivalent setAngles pose.
+    const az = 25, el = 20, R = Math.PI / 180;
+    const ca = Math.cos(az * R), sa = Math.sin(az * R);
+    const ce = Math.cos(el * R), se = Math.sin(el * R);
+    const camA = new Camera({ azimuth: az, elevation: el });
+    const camB = new Camera();
+    camB.setBasis([-sa, ca, 0], [-se * ca, -se * sa, ce], [ce * ca, ce * sa, se]);
+    const pt = [3.1, -2.2, 7.7];
+    const a = camA.project(...pt), b = camB.project(...pt);
+    check('setBasis ≡ setAngles projection',
+        Math.abs(a.sx - b.sx) < 1e-9 && Math.abs(a.sy - b.sy) < 1e-9
+        && Math.abs(a.depth - b.depth) < 1e-9,
+        `${a.sx},${a.sy},${a.depth} vs ${b.sx},${b.sy},${b.depth}`);
+    check('azimuth/elevation re-derived from the basis',
+        Math.abs(camB.azimuth - az) < 1e-9 && Math.abs(camB.elevation - el) < 1e-9);
+
+    // Roll — unreachable for azimuth/elevation — must survive: view from +Z
+    // with the screen right axis along +Y puts model +X at screen DOWN.
+    const camR = new Camera();
+    camR.setBasis([0, 1, 0], [-1, 0, 0], [0, 0, 1]);
+    const r = camR.project(1, 0, 0);
+    check('rolled basis projects +X to sy=+1 (90° screen roll)',
+        Math.abs(r.sx) < 1e-12 && Math.abs(r.sy - 1) < 1e-12 && Math.abs(r.depth) < 1e-12);
+
+    // Non-normalised input is cleaned up (Gram–Schmidt against `view`).
+    const camN = new Camera();
+    camN.setBasis([0, 2, 0], [-5, 0, 0.3], [0, 0, 3]);
+    const len = (v) => Math.hypot(...v);
+    const dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+    check('basis is normalised and orthogonal after setBasis',
+        Math.abs(len(camN.right) - 1) < 1e-12 && Math.abs(len(camN.up) - 1) < 1e-12
+        && Math.abs(len(camN.view) - 1) < 1e-12
+        && Math.abs(dot(camN.right, camN.view)) < 1e-12
+        && Math.abs(dot(camN.up, camN.view)) < 1e-12
+        && Math.abs(dot(camN.right, camN.up)) < 1e-12);
+
+    // End-to-end: the exported SVG must react to an orientation change —
+    // the reported bug ("reorienting has no effect on the saved image").
+    const mv = new MolVue({ width: 400, height: 400 });
+    mv.load(benzene());
+    const before = mv.render();
+    mv.setView({ basis: { right: [0, 1, 0], up: [-1, 0, 0], view: [0, 0, 1] } });
+    const after = mv.render();
+    check('exported SVG changes when the view basis changes', before !== after);
+    writeFileSync('tests/output/benzene-basis-topdown.svg', after);
 }
 
 // --- 2. Symmetry expansion (P21/c) ----------------------------------------------

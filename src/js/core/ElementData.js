@@ -196,6 +196,70 @@ export function luminance(hex) {
     return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
 }
 
+// --- linear-light shading (parity with the WebGL viewer) ----------------------
+// three.js colour-manages: material colours are decoded sRGB→linear, lit in
+// linear space, then re-encoded sRGB for display. The SVG pipeline must do the
+// same or identical base colours come out at different tones in the two
+// renderers (sRGB-space mixing reads darker / less saturated than linear
+// lighting + sRGB encode). These helpers mirror that round trip.
+
+export function srgbToLinear(c) {
+    const s = c / 255;
+    return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+}
+
+export function linearToSrgb(c) {
+    const s = c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+    return Math.max(0, Math.min(255, Math.round(s * 255)));
+}
+
+/**
+ * Shade a base colour by a linear-space irradiance multiplier, the way the
+ * WebGL MeshStandardMaterial diffuse term does: decode to linear, multiply,
+ * re-encode. irradiance ~1 reproduces the base colour; <1 darkens, >1 lifts
+ * toward white without the hue shift that sRGB-space mixing introduces.
+ * @param {string} hex        base colour
+ * @param {number} irradiance linear light multiplier (>= 0)
+ */
+export function litColor(hex, irradiance) {
+    const [r, g, b] = hexToRgb(hex);
+    return rgbToHex(
+        linearToSrgb(srgbToLinear(r) * irradiance),
+        linearToSrgb(srgbToLinear(g) * irradiance),
+        linearToSrgb(srgbToLinear(b) * irradiance),
+    );
+}
+
+/**
+ * Diffuse irradiance for a unit surface normal under the viewer's light rig
+ * (ambient + key + fill + optional camera spot), all directions unit vectors
+ * in the SAME coordinate space as the normal, two-sided like the renderer
+ * (normals facing away still catch the light).
+ * @param {number[]} n      unit surface normal
+ * @param {Object} lights   { ambient, key:{dir,intensity}, fill:{dir,intensity},
+ *                           spot?:{dir,intensity,enabled} }
+ */
+export function diffuseIrradiance(n, lights) {
+    const two = (d) => {
+        const t = n[0] * d[0] + n[1] * d[1] + n[2] * d[2];
+        return Math.max(0, t);
+    };
+    let e = lights.ambient ?? 0.45;
+    if (lights.key) e += lights.key.intensity * two(lights.key.dir);
+    if (lights.fill) e += lights.fill.intensity * two(lights.fill.dir);
+    if (lights.spot && lights.spot.enabled) e += lights.spot.intensity * two(lights.spot.dir);
+    return e;
+}
+
+/** Linear-interpolate two hex colours (t=0 → a, t=1 → b). */
+export function mixColor(a, b, t) {
+    if (t <= 0) return a;
+    if (t >= 1) return b;
+    const [ar, ag, ab] = hexToRgb(a);
+    const [br, bg, bb] = hexToRgb(b);
+    return rgbToHex(ar + (br - ar) * t, ag + (bg - ag) * t, ab + (bb - ab) * t);
+}
+
 // --- colour-space conversion (for the vivid / pastel schemes) ----------------
 
 // hex → [h, s, l], all in 0..1.

@@ -12,7 +12,7 @@
 //     uniform colouring; symmetry-related contacts as dashed lines
 //   - thermal ellipsoids: opaque coloured ellipsoids with white ribbon
 //     rings (WebXTL's "ribbons"), from the ADP tensor eigen-decomposition
-//   - sprite labels, unit-cell wireframe, a/b/c axis triad
+//   - sprite labels, unit-cell wireframe
 //   - turntable spin: live rotation of the model about X / Y / Z through its
 //     centre of mass (speed + direction controllable), plus a frame-accurate
 //     capture mode that drives the spin angle explicitly — the basis of the
@@ -23,12 +23,15 @@
 
 import * as THREE from 'three';
 import { TrackballControls } from 'three/examples/jsm/controls/TrackballControls.js';
+import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
+import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 
 import { Crystal } from '../core/Crystal.js';
 import { BondDetector } from '../core/BondDetector.js';
 import { schemeColor, rainbowColor, atomicMass, luminance } from '../core/ElementData.js';
 import { SymmetryAnalyzer, axisLabel } from '../core/SymmetryAnalyzer.js';
-import { SceneBuilder, sphereRadius } from '../render/SceneBuilder.js';
+import { SceneBuilder, sphereRadius, labelOffset, leaderSegment, RING_TUBE } from '../render/SceneBuilder.js';
 import { buildRibbon, buildNucleic } from '../render/Ribbon.js';
 import { eigenSymmetric3x3, PROBABILITY_FACTOR } from '../core/Eigen.js';
 import { residueOneLetter } from '../core/ResidueData.js';
@@ -53,17 +56,18 @@ const DEFAULTS = {
     showADPs: true,
     ellipsoidScale: 1.2,
     ellipsoidOutline: true,
+    showRings: true,           // WebXTL ribbon rings on the ellipsoids
     ortepStyle: false,   // classical hatched-ellipsoid ORTEP line-art look
     showLabels: 'cif',
-    labelSize: 14,
+    labelSize: 20,
     labelColor: '#000000',
     labelDistance: 4,
+    leaderWidth: 0.7,        // leader-line thickness in px (3D + SVG export)
     labelOptimize: false,
     hideHydrogenLabels: false,
     hideLabelsOn: 'none',     // none | selected | all — label-hiding scope
     showCell: false,
     cellColor: '#404040',
-    showAxes: true,
     supercell: [0, 0, 0],
     clip: true,
     background: '#ffffff',
@@ -79,6 +83,8 @@ const DEFAULTS = {
     spotFollowCamera: true,   // ride with the camera; false = fixed world spot
 
     ribbonColorMode: 'rainbow', // rainbow (spectrum) | chain | ss | uniform
+    showLigands: true,         // cartoon: draw HETATM ligands as ball & stick
+    ligandColor: '#e67e22',    // monochrome ligand colour over the cartoon
 
     // --- cartoon sizes (match SceneBuilder DEFAULT_STYLE) -------------------
     cartoonScale: 1.2,        // global cartoon thickness / width multiplier
@@ -236,6 +242,17 @@ export class ThreeViewer {
 
         this._labelCache = new Map(); // text -> Sprite material
         this._labelSprites = [];
+        // Leader lines tying displaced labels back to their atoms; the
+        // buffer is refilled when a placement pass finishes. Fat lines
+        // (LineSegments2) because WebGL ignores LineBasicMaterial.linewidth —
+        // this is what makes the leader-thickness control live in 3D.
+        const leaderGeom = new LineSegmentsGeometry();
+        this._leaderMat = new LineMaterial({ color: 0x000000, linewidth: 1 });
+        this._leaderMat.resolution.set(1, 1);   // updated in resize()/renderFrame()
+        this._leaderLines = new LineSegments2(leaderGeom, this._leaderMat);
+        this._leaderLines.renderOrder = 998;   // under the label sprites
+        this._leaderLines.frustumCulled = false;
+        this.group.add(this._leaderLines);
         this._animating = false;
 
         // --- turntable spin (model rotation animation) -----------------------
@@ -546,6 +563,7 @@ export class ThreeViewer {
 
     /** Render one frame synchronously (for capture pipelines). */
     renderFrame() {
+        this._syncLeaderResolution();
         this.renderer.render(this.scene, this.camera);
         return this;
     }
@@ -579,6 +597,97 @@ export class ThreeViewer {
         this._raycaster.setFromCamera(this._mouse, this.camera);
         const hits = this._raycaster.intersectObjects(this._pickables, false);
         return hits.length ? hits[0].point : null;
+    }
+
+    /**
+     * Current camera orientation as an orthonormal basis { right, up, view }
+     * expressed in MODEL coordinates (the structure's Cartesian frame — the
+     * same coordinates the SVG pipeline projects). `view` points from the
+     * model toward the camera; right × up = view.
+     *
+     * Two rotations shape what the viewer shows: the trackball camera
+     * rotation (camera.quaternion) and the turntable spin of the model group
+     * (group.quaternion). Composing the camera basis with the INVERSE group
+     * rotation folds both into one orientation of the camera relative to the
+     * untransformed structure, so the SVG export can mirror the on-screen
+     * pose exactly — including the roll a trackball drag produces, which
+     * azimuth/elevation cannot express.
+     */
+    getViewBasis() {
+        const qInv = this.group.quaternion.clone().invert();
+        const axis = (x, y, z) => new THREE.Vector3(x, y, z)
+            .applyQuaternion(this.camera.quaternion)
+            .applyQuaternion(qInv)
+            .toArray();
+        return {
+            right: axis(1, 0, 0),
+            up: axis(0, 1, 0),
+            view: axis(0, 0, 1),   // camera +Z points toward the viewer
+        };
+    }
+
+    /**
+     * The viewer's live light rig as { ambient, key, fill, spot } with unit
+     * directions pointing TOWARD each light, expressed in MODEL coordinates
+     * (the group's spin folded out, same frame as getViewBasis) plus the
+     * current intensities. The SVG pipeline feeds these straight into its
+     * linear-space diffuse term so both renderers shade with the identical
+     * rig instead of two ad-hoc ones.
+     */
+    getViewLighting() {
+        const s = this.style;
+        const qInv = this.group.quaternion.clone().invert();
+        const toModel = (v) => v.clone().normalize().applyQuaternion(qInv).toArray();
+        const L = this._lights;
+        const rig = {
+            ambient: s.ambientIntensity ?? 0.45,
+            key: {
+                dir: toModel(L.key.position),
+                intensity: s.keyIntensity ?? 0.55,
+            },
+            fill: {
+                dir: toModel(L.fill.position),
+                intensity: s.fillIntensity ?? 0.2,
+            },
+        };
+        if (s.spotEnabled !== false) {
+            // Direction from the lit point (spot target) toward the lamp.
+            const d = L.spot.position.clone().sub(L.spotTarget.position);
+            rig.spot = {
+                dir: toModel(d),
+                intensity: (s.spotIntensity ?? 1) * 0.5,  // cone-averaged
+                enabled: true,
+            };
+        }
+        return rig;
+    }
+
+    /**
+     * Restore a camera orientation previously reported by getViewBasis()
+     * (e.g. from a saved session). Stops any spin and unwinds the model group
+     * so the basis maps 1:1 onto the camera, keeps the current view distance,
+     * and re-aims the camera along the saved view direction.
+     */
+    setViewBasis({ right, up, view } = {}) {
+        if (!right || !up || !view) return this;
+        this.stopSpin();
+        this._spin.base = null;
+        this._spin.angle = 0;
+        this.group.quaternion.identity();
+        this._applyCenterPivot();
+        const m = new THREE.Matrix4().makeBasis(
+            new THREE.Vector3(...right),
+            new THREE.Vector3(...up),
+            new THREE.Vector3(...view));
+        const q = new THREE.Quaternion().setFromRotationMatrix(m);
+        const dist = this.camera.position.distanceTo(this.controls.target)
+            || (this._lastRadius || 10) * 3;
+        this.camera.quaternion.copy(q);
+        this.camera.up.set(...up).normalize();
+        this.camera.position.copy(this.controls.target)
+            .addScaledVector(new THREE.Vector3(...view).normalize(), dist);
+        this.controls.update();
+        return this;
     }
 
     /** Reset the camera to the default orientation and re-frame. */
@@ -615,6 +724,12 @@ export class ThreeViewer {
 
     /** Number of hidden atoms. */
     getHiddenCount() { return this._hidden.size; }
+
+    /**
+     * Keys (SceneBuilder.atomKey format) of the currently hidden atoms, for
+     * mirroring the on-screen hiding into the SVG export.
+     */
+    getHiddenKeys() { return this._hidden; }
 
     /** Called with (selectedAtoms, hiddenCount) whenever selection changes. */
     setSelectionCallback(fn) {
@@ -847,6 +962,7 @@ export class ThreeViewer {
         this.orthoCamera.updateProjectionMatrix();
 
         this.renderer.setSize(w, h);
+        this._syncLeaderResolution();
 
         // TrackballControls needs fresh screen dimensions for its rotate/pan math.
         this.controls.handleResize();
@@ -908,6 +1024,14 @@ export class ThreeViewer {
                 nonMetalThreshold: style.nonMetalThreshold,
             })
             : [];
+
+        // Cell content as whole molecules (shared with the SVG path): keep the
+        // components centred in the (super)cell, drawn complete.
+        if (style.clip && hasCell && style.showCell !== false) {
+            const [na, nb, nc] = style.supercell || [0, 0, 0];
+            SceneBuilder.selectWholeMolecules(atoms, bonds, crystal,
+                [-na, -nb, -nc], [1 + na, 1 + nb, 1 + nc]);
+        }
 
         // clip: draw only atoms inside the box
         if (atoms.some(a => a.visible === false)) {
@@ -1027,6 +1151,8 @@ export class ThreeViewer {
             // Metalloproteins: the cartoon alone hides the HETATM metal and
             // its coordination shell — draw them as ball & stick on top.
             if (style.metalEnv) this._buildMetalEnv(atoms, style, atomColor);
+            // Organic ligands and ions: same treatment, one accent colour.
+            if (style.showLigands) this._buildLigands(atoms, style, atomColor);
             this._labelBonds = [];
         } else {
             // --- atoms ---------------------------------------------------------
@@ -1081,8 +1207,31 @@ export class ThreeViewer {
         // Frame first: the placement pass inside _buildLabels then runs with
         // the final camera (framing afterwards would waste a full pass).
         this._frameCamera(radius);
+        // Reference world-units-per-pixel at the fitted view. Label world
+        // height = size × this, so a label reads `size` px when framed and
+        // then scales with the structure as the user zooms (proportional).
+        {
+            const pxH = this.renderer.domElement.clientHeight || 1;
+            if (this.camera.isOrthographicCamera) {
+                this._labelWorldPerPx = (this.camera.top - this.camera.bottom) /
+                    (this.camera.zoom || 1) / pxH;
+            } else {
+                const d0 = this.camera.position.distanceTo(this.controls.target);
+                this._labelWorldPerPx = 2 * d0 *
+                    Math.tan(((this.camera.fov || 50) * Math.PI / 180) / 2) / pxH;
+            }
+        }
         if (style.showLabels !== 'none' && style.hideLabelsOn !== 'all') {
             this._buildLabels(atoms, style);
+        } else {
+            // Labels suppressed: the leader buffer is persistent across
+            // rebuilds (_clearGroup keeps it), so it must be emptied here or
+            // stale leader lines keep drawing for labels that no longer exist.
+            // Dropping the in-flight layout state stops a half-finished pass
+            // from re-adding them / moving dead sprites on re-enable.
+            this._layoutState = null;
+            this._labelItems = [];
+            this._rebuildLeaders();
         }
     }
 
@@ -1113,6 +1262,13 @@ export class ThreeViewer {
                 color: 0xffffff, roughness: 0.3, metalness: 0.1,
             });
         const mesh = new THREE.InstancedMesh(geo, mat, list.length);
+        // Overlay pass (cartoon ligands): depth-test-off so the balls read on
+        // top of the ribbon instead of hiding inside the fold.
+        if (style.overlay) {
+            mat.depthTest = false;
+            mat.depthWrite = false;
+            mesh.renderOrder = 10;
+        }
         const dummy = new THREE.Object3D();
         const color = new THREE.Color();
         const picks = [];
@@ -1164,6 +1320,13 @@ export class ThreeViewer {
         const geo = new THREE.CylinderGeometry(1, 1, 1, 24, 1, true);
         const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4, metalness: 0.05 });
         const mesh = new THREE.InstancedMesh(geo, mat, bonds.length * (uniform ? 1 : 2));
+        // Overlay pass (cartoon ligands): see _buildAtoms — sticks stay on
+        // top of the ribbon instead of hiding inside the fold.
+        if (style.overlay) {
+            mat.depthTest = false;
+            mat.depthWrite = false;
+            mesh.renderOrder = 10;
+        }
 
         const dummy = new THREE.Object3D();
         const up = new THREE.Vector3(0, 1, 0);
@@ -1257,6 +1420,42 @@ export class ThreeViewer {
     //     metal-involving pair — those are coordination contacts);
     //   - the metal→donor contacts as dashed lines, like symmetry bonds.
     // Waters are skipped so the shell reads as the protein environment.
+    // Cartoon + ligands (PyMOL's `show sticks, not polymer`): every HETATM
+    // residue except waters draws as ball & stick on top of the cartoon. One
+    // monochrome accent colour makes each ligand read as a single object
+    // against the rainbow backbone. Metal centres belong to _buildMetalEnv.
+    _buildLigands(atoms, style, atomColor) {
+        const lig = atoms.filter(a => a.het && a.resName !== 'HOH' && !METALS.has(a.element));
+        if (!lig.length) return;
+        // Bonds within the ligand subset only — a small set, so the neighbour
+        // search is cheap even on a large protein.
+        const sub = lig.length > 1
+            ? BondDetector.detect(
+                lig.map(a => ({
+                    element: a.element, x: a.cart[0], y: a.cart[1], z: a.cart[2],
+                })),
+                {
+                    crystal: null, periodic: false, mode: 'covalent',
+                    metalThreshold: style.metalThreshold,
+                    nonMetalThreshold: style.nonMetalThreshold,
+                })
+            : [];
+        const solid = sub.map(b => ({ A: lig[b.a], B: lig[b.b] }));
+        // Stick-like balls (a fraction of the full atom scale) so the ligand
+        // reads as fine detail next to the cartoon, like the metal shell.
+        const as = style.atomScale ?? 0.3;
+        const ligStyle = {
+            ...style,
+            representation: 'ballstick',
+            atomScale: as * 1.1,
+            bondWidth: (style.bondWidth ?? 0.1) * 1.2,
+            overlay: true,
+        };
+        const ligColor = style.ligandColor || '#e67e22';
+        this._buildAtoms(lig, () => ligColor, ligStyle, false, null);
+        this._buildBonds(solid, () => ligColor, ligStyle, false);
+    }
+
     _buildMetalEnv(atoms, style, atomColor) {
         const metals = atoms.filter(a => METALS.has(a.element));
         if (!metals.length) return;
@@ -1453,8 +1652,11 @@ export class ThreeViewer {
         // Higher segment counts so ellipsoid shells and their ribbon rings stay
         // smooth in print-resolution exports (20×20 / 8×40 facetted badly).
         const shellGeo = new THREE.SphereGeometry(1, 40, 40);
-        const ringGeo = new THREE.TorusGeometry(1.0, 0.03, 16, 64);
-        const ringMat = new THREE.MeshStandardMaterial({ color: style.ringColor || '#e8e8e8', roughness: 0.3, metalness: 0.1 });
+        const ringGeo = new THREE.TorusGeometry(1.0, RING_TUBE, 16, 64);
+        // Unlit (MeshBasicMaterial) so the ring colour renders exactly as set —
+        // a lit MeshStandardMaterial multiplied a near-white ring colour down
+        // to mid-grey, which is why the ribbons never read as white.
+        const ringMat = new THREE.MeshBasicMaterial({ color: style.ringColor || '#cdcdcd' });
 
         const shells = [];   // { M, color, key, atom }
         const rings = [];    // { Mr }
@@ -1531,7 +1733,7 @@ export class ThreeViewer {
         this._pickables.push(shellMesh);
         this.group.add(shellMesh);
 
-        if (rings.length && !ortep) {
+        if (rings.length && !ortep && style.showRings !== false) {
             const ringMesh = new THREE.InstancedMesh(ringGeo, ringMat, rings.length);
             rings.forEach((r, i) => { dummy.matrix.copy(r.Mr); ringMesh.setMatrixAt(i, dummy.matrix); });
             ringMesh.instanceMatrix.needsUpdate = true;
@@ -1562,8 +1764,6 @@ export class ThreeViewer {
             order === 2 ? 0xff0000 : order === 3 ? 0x00ff00 :
             order === 4 ? 0x0000ff : order === 6 ? 0xff00ff : 0xffffff;
 
-        const len = Math.max(crystal.a, crystal.b, crystal.c);
-
         for (const el of elements) {
             if (el.type === 'inversion') {
                 const p = crystal.fracToCart(el.pos[0], el.pos[1], el.pos[2]);
@@ -1581,21 +1781,41 @@ export class ThreeViewer {
                 const d = crystal.fracToCart(el.axis[0], el.axis[1], el.axis[2]);
                 const dir = new THREE.Vector3(d[0] - o[0], d[1] - o[1], d[2] - o[2]).normalize();
                 const p = crystal.fracToCart(el.pos[0], el.pos[1], el.pos[2]);
+                // Span exactly the cell's extent along the axis: project the 8
+                // cell corners onto dir for the [m0,m1] span, then centre the
+                // cylinder on the axis line at that span's midpoint. (Centring
+                // it at p — whose along-axis parameter is 0 — shifted every axis
+                // by half its length out of the cell.)
+                let m0 = Infinity, m1 = -Infinity;
+                for (const c of crystal.corners()) {
+                    const q = crystal.fracToCart(c[0], c[1], c[2]);
+                    const t = q[0] * dir.x + q[1] * dir.y + q[2] * dir.z;
+                    if (t < m0) m0 = t;
+                    if (t > m1) m1 = t;
+                }
+                const tP = p[0] * dir.x + p[1] * dir.y + p[2] * dir.z;
+                const sC = (m0 + m1) / 2 - tP;
+                const len = (m1 - m0) || 1;
+                const centre = [
+                    p[0] + dir.x * sC, p[1] + dir.y * sC, p[2] + dir.z * sC,
+                ];
                 const mesh = new THREE.Mesh(
                     new THREE.CylinderGeometry(0.05, 0.05, len, 8),
                     new THREE.MeshBasicMaterial({ color: axisColor(el.order) }));
-                mesh.position.set(p[0], p[1], p[2]);
+                mesh.position.set(centre[0], centre[1], centre[2]);
                 mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
                 this.group.add(mesh);
-                this._addSymLabel(axisLabel(el.order, el.screw), p, 0.3);
+                this._addSymLabel(axisLabel(el.order, el.screw), centre, 0.3);
             } else if (el.type === 'plane') {
                 const pts = SymmetryAnalyzer.planeCubeIntersection(el.normal, el.constant);
                 if (pts.length < 3) continue;
                 const cart = pts.map(p => crystal.fracToCart(p[0], p[1], p[2]));
                 const verts = [];
                 for (let i = 1; i < cart.length - 1; i++) {
+                    // Single winding; the material is DoubleSide, so emitting
+                    // the reverse winding too would double-blend the
+                    // transparent plane (twice the intended opacity).
                     verts.push(...cart[0], ...cart[i], ...cart[i + 1]);
-                    verts.push(...cart[0], ...cart[i + 1], ...cart[i]);
                 }
                 const geo = new THREE.BufferGeometry();
                 geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
@@ -1644,6 +1864,8 @@ export class ThreeViewer {
             this._labelItems.push({ sprite, atom, text });
             this.group.add(sprite);
         }
+        // Clear stale leader lines; the placement pass refills them.
+        this._rebuildLeaders();
         this._layoutLabels();
     }
 
@@ -1778,6 +2000,11 @@ export class ThreeViewer {
             const hasADP = a.aniso || a.anisoOrth || a.uiso > 0;
             const pt = {
                 a, pps, z: v.z,
+                // On-screen magnification of world-constant labels relative to
+                // the fitted view (1 at fit, = zoom when magnified). Collision
+                // extents must scale with it or placements computed at fit
+                // size overlap once zoomed in.
+                mag: this._labelWorldPerPx ? this._labelWorldPerPx * pps : 1,
                 x: (v.x * 0.5 + 0.5) * W,
                 y: (0.5 - v.y * 0.5) * H,
                 r: Math.max(rW > 0 ? rW : (hasADP ? 0.3 : 0.15), 0.08) * pps,
@@ -1805,14 +2032,16 @@ export class ThreeViewer {
             for (const { A, B } of this._labelBonds || []) {
                 const pa = byAtom.get(A), pb = byAtom.get(B);
                 if (!pa || !pb) continue;
-                segs.push({ x1: pa.x, y1: pa.y, x2: pb.x, y2: pb.y, w: style.bondWidth * pa.pps });
+                segs.push({ x1: pa.x, y1: pa.y, x2: pb.x, y2: pb.y,
+                            w: style.bondWidth * pa.pps,
+                            mag: Math.max(pa.mag, pb.mag) });
             }
             for (const pt of byAtom.values()) {
-                const R = pt.r + 40;   // screen radius + largest label half-extent
+                const R = pt.r + 40 * pt.mag;   // screen radius + label reach
                 gridInsert(atomGrid, pt, pt.x - R, pt.y - R, pt.x + R, pt.y + R);
             }
             for (const s of segs) {
-                const R = 15 + s.w / 2 + 10;   // label half-height + half width + pad
+                const R = 15 * s.mag + s.w / 2 + 10;   // label half-extents + pad
                 for (let ix = Math.floor((Math.min(s.x1, s.x2) - R) / BOND_CELL);
                      ix <= Math.floor((Math.max(s.x1, s.x2) + R) / BOND_CELL); ix++)
                     for (let iy = Math.floor((Math.min(s.y1, s.y2) - R) / BOND_CELL);
@@ -1834,6 +2063,8 @@ export class ThreeViewer {
             order, idx: 0, byAtom, atomGrid, bondMask, placedGrid,
             cam, W, H, cx, cy, v,
             optimize,
+            phase: 1,          // 1 = first pass, 2 = refinement of overlaps
+            retry: null,
             labelDistance: style.labelDistance ?? 4,
             // Fewer candidate directions once the label count explodes:
             // placement quality saturates long before 12 on dense atoms.
@@ -1848,135 +2079,268 @@ export class ThreeViewer {
         const st = this._layoutState;
         if (!st) return;
         const t0 = performance.now();
-        while (st.idx < st.order.length) {
-            this._placeLabel(st, st.order[st.idx++]);
+        const list = st.phase === 1 ? st.order : st.retry;
+        while (st.idx < list.length) {
+            this._placeLabel(st, list[st.idx++]);
             if (performance.now() - t0 > budgetMs) return;   // resume next frame
+        }
+        if (st.phase === 1) {
+            // Refinement: re-place the labels that still overlap something,
+            // worst first, now that every other label has its final spot.
+            st.phase = 2;
+            st.retry = st.order.filter(it => it._score > 0)
+                .sort((a, b) => b._score - a._score);
+            st.idx = 0;
+            if (st.retry.length) return;
         }
         this._layoutState = null;
         this._lastLabelLayout = performance.now();
+        this._rebuildLeaders();
     }
 
-    // One label: try candidate directions, score against the collision
-    // grids, unproject the winner back to world space.
+    // Push the leader segments of the finished placement pass into the
+    // fat-line buffer (world space, at the atoms' depth). LineMaterial
+    // linewidth is in pixels, so the style's leaderWidth applies directly.
+    _rebuildLeaders() {
+        const pos = [];
+        for (const it of this._labelItems) if (it._leader) pos.push(...it._leader);
+        this._leaderMat.color.set(this.style.labelColor || '#000000');
+        this._leaderMat.linewidth = Math.max(0.25, this.style.leaderWidth ?? 0.7);
+        this._leaderLines.geometry.setPositions(pos);
+    }
+
+    // LineMaterial converts its pixel linewidth through `resolution`, which
+    // must equal the current drawing-buffer size. The buffer is temporarily
+    // enlarged for print-resolution captures, so re-sync it per frame too.
+    _syncLeaderResolution() {
+        if (!this._leaderMat) return;
+        const dom = this.renderer.domElement;
+        this._leaderMat.resolution.set(dom.width || 1, dom.height || 1);
+    }
+
+    // One label: search candidate directions × escape distances, score
+    // against the collision grids, unproject the winner back to world space.
     _placeLabel(st, item) {
         const pt = st.byAtom.get(item.atom);
         if (!pt) return;
         const size = item.sprite.userData.size;
-        const hw = size * (0.3 + 0.16 * item.text.length);
-        const hh = size * 0.55 + 1;
+        // World-constant labels read size×mag on screen (mag=1 at the fitted
+        // view, = zoom when magnified), so collision extents and the atom→label
+        // gap scale with mag to stay truthful at any zoom.
+        const mag = pt.mag || 1;
+        const es = size * mag;
+        const hw = es * (0.3 + 0.16 * item.text.length);
+        const hh = es * 0.55 + 1;
         const base = Math.atan2(pt.y - st.cy, pt.x - st.cx);
-        const off = pt.r + Math.max(hw, hh) + st.labelDistance;
+        // 0 → label on the atom; ≥4 → gap between atom edge and label edge
+        // (see labelOffset in SceneBuilder). Direction-aware half-extent: the
+        // label is a rectangle, so clear the box along `base` (max(hw,hh)
+        // under-estimates diagonals and lets a corner clip the atom).
+        const support = hw * Math.abs(Math.cos(base)) +
+            hh * Math.abs(Math.sin(base));
+        const off = labelOffset(pt.r, support, (st.labelDistance ?? 4) * mag);
+        // Escape distances: a crowded first ring is not a dead end — the
+        // label may step one half-label further out, paying a small penalty
+        // so it stays as close as a free spot allows. The cap (~one label
+        // width beyond the preferred distance) keeps every label beside its
+        // atom; a leader line bridges any remaining gap.
+        const step = Math.max(hw, hh) + 2;
+        const rings = st.optimize ? 2 : 1;
 
-        let best;
+        // Drop this item's previous placement before rescoring: a retry must
+        // not be blocked by its own old rectangle.
+        if (item._entry) {
+            gridRemove(st.placedGrid, item._keys, item._entry);
+            item._entry = null;
+        }
+
+        let best = null;
+        let bestScore = 0;
         if (!st.optimize) {
             // Fixed radial placement (no collision search): the label sits
             // directly outward from the view centre at the user-set distance.
             best = { x: pt.x + Math.cos(base) * off, y: pt.y + Math.sin(base) * off };
         } else {
-            best = null;
-            let bestScore = Infinity;
-            for (let k = 0; k < st.nCand; k++) {
-                const ang = base + (k * 2 * Math.PI) / st.nCand;
-                const lx = pt.x + Math.cos(ang) * off;
-                const ly = pt.y + Math.sin(ang) * off;
-                let score = 0;
-                for (const o of gridLookup(st.atomGrid, lx, ly)) {
-                    if (o === pt) continue;
-                    if (Math.abs(lx - o.x) < hw + o.r + 1 &&
-                        Math.abs(ly - o.y) < hh + o.r + 1) score += 2;
+            bestScore = Infinity;
+            for (let ring = 0; ring < rings; ring++) {
+                const rad = off + ring * step;
+                for (let k = 0; k < st.nCand; k++) {
+                    const ang = base + (k * 2 * Math.PI) / st.nCand;
+                    const lx = pt.x + Math.cos(ang) * rad;
+                    const ly = pt.y + Math.sin(ang) * rad;
+                    const score = this._labelScore(st, item, pt, lx, ly, hw, hh, ring);
+                    if (score < bestScore) {
+                        bestScore = score;
+                        best = { x: lx, y: ly };
+                    }
                 }
-                if (st.bondMask.has(gridKey(Math.floor(lx / BOND_CELL),
-                                            Math.floor(ly / BOND_CELL)))) score += 2;
-                for (const p of gridLookup(st.placedGrid, lx, ly)) {
-                    if (Math.abs(lx - p.x) < hw + p.hw + 2 &&
-                        Math.abs(ly - p.y) < hh + p.hh + 2) score += 3;
-                }
-                if (score === 0) { best = { x: lx, y: ly }; break; }
-                if (score < bestScore) { bestScore = score; best = { x: lx, y: ly }; }
             }
-            // Reach covers the largest future label half-extents (hw ≤ ~28, hh ≤ ~14).
-            gridInsert(st.placedGrid, { x: best.x, y: best.y, hw, hh },
-                best.x - hw - 30, best.y - hh - 16, best.x + hw + 30, best.y + hh + 16);
+            // Reach covers the largest future label half-extents (scaled by mag).
+            item._entry = { x: best.x, y: best.y, hw, hh, item };
+            item._keys = gridInsert(st.placedGrid, item._entry,
+                best.x - hw - 30 * mag, best.y - hh - 16 * mag,
+                best.x + hw + 30 * mag, best.y + hh + 16 * mag);
         }
+        item._score = bestScore;
         // unproject the chosen screen position back to world space
-        st.v.set((best.x / st.W) * 2 - 1, -((best.y / st.H) * 2 - 1), pt.z)
-            .unproject(st.cam);
-        item.sprite.position.copy(st.v);
+        const un = (x, y) => {
+            st.v.set((x / st.W) * 2 - 1, -((y / st.H) * 2 - 1), pt.z)
+                .unproject(st.cam);
+            return [st.v.x, st.v.y, st.v.z];
+        };
+        item.sprite.position.set(...un(best.x, best.y));
+        // Leader line: tie the label back to its atom (toggle: labelLeaders);
+        // null only when the label touches the atom.
+        const seg = this.style.labelLeaders !== false
+            ? leaderSegment(pt.x, pt.y, pt.r, best.x, best.y, hw, hh)
+            : null;
+        item._leader = seg ? [...un(seg.x1, seg.y1), ...un(seg.x2, seg.y2)] : null;
     }
 
-    // Keep labels at a constant screen size (like the reference ORTEP
-    // figures): world scale ∝ camera distance.
+    // Overlap mass of a candidate label rectangle: the fraction of the
+    // label's area covered by atoms, bonds and already-placed labels, plus
+    // a small penalty per escape ring. Continuous — unlike the old binary
+    // hit counts, near-misses and ties resolve sensibly instead of all
+    // candidates at the preferred distance tying at the same score.
+    _labelScore(st, item, pt, lx, ly, hw, hh, ring) {
+        let score = ring * 0.6;
+        const area = hw * hh;
+        for (const o of gridLookup(st.atomGrid, lx, ly)) {
+            if (o === pt) continue;
+            const ox = hw + o.r - Math.abs(lx - o.x);
+            const oy = hh + o.r - Math.abs(ly - o.y);
+            if (ox > 0 && oy > 0) score += (ox * oy) / area;
+        }
+        if (st.bondMask.has(gridKey(Math.floor(lx / BOND_CELL),
+                                    Math.floor(ly / BOND_CELL)))) score += 0.75;
+        for (const p of gridLookup(st.placedGrid, lx, ly)) {
+            if (p.item === item) continue;
+            const ox = hw + p.hw - Math.abs(lx - p.x);
+            const oy = hh + p.hh - Math.abs(ly - p.y);
+            if (ox > 0 && oy > 0) score += 1.5 * (ox * oy) / area;
+        }
+        return score;
+    }
+
+    // Labels are world-constant: their world height is size × _labelWorldPerPx
+    // (reference captured at the fitted view), so they scale WITH the structure
+    // on zoom instead of staying screen-constant — they never read "smaller"
+    // than the molecule. To stay crisp while magnified, each on-screen sprite's
+    // baked texture is upgraded to a higher-resolution cached material once the
+    // current on-screen size outgrows it (off-screen labels keep the cheap one,
+    // bounding texture memory).
     _updateLabelScales() {
         if (!this._labelSprites || !this._labelSprites.length) return;
         const cam = this.camera;
         const px = this.renderer.domElement.clientHeight || 1;
+        const ratio = this.renderer.getPixelRatio();
         const tanHalf = Math.tan(((cam.fov || 50) * Math.PI / 180) / 2);
+        const zoom = cam.zoom || 1;
+        const ref = this._labelWorldPerPx || 0.045;
         const tmp = new THREE.Vector3();
         for (const sprite of this._labelSprites) {
             const size = sprite.userData.size;
-            let h;
-            if (cam.isOrthographicCamera) {
-                h = size * (cam.top - cam.bottom) / px;      // world units per px
-            } else {
-                const d = cam.position.distanceTo(sprite.getWorldPosition(tmp));
-                h = size * 2 * d * tanHalf / px;
+            const h = size * ref;                      // world-constant height
+            sprite.scale.set(h * (sprite.userData.aspect || 2), h, 1);
+            // Current on-screen device-pixel height of this label.
+            const wpp = cam.isOrthographicCamera
+                ? (cam.top - cam.bottom) / zoom / px
+                : 2 * cam.position.distanceTo(sprite.getWorldPosition(tmp)) *
+                  tanHalf / px / zoom;
+            const want = this._labelTexBucket(h / wpp * ratio);
+            if (want > (sprite.userData.texH || 0)) {
+                sprite.getWorldPosition(tmp).project(cam);
+                const onScreen = tmp.z < 1 &&
+                    Math.abs(tmp.x) < 1.2 && Math.abs(tmp.y) < 1.2;
+                if (onScreen) {
+                    const mat = this._labelMaterial(
+                        sprite.userData.text, size, sprite.userData.color, want);
+                    sprite.material = mat;
+                    sprite.userData.texH = want;
+                    sprite.userData.aspect = mat.userData.aspect;
+                    sprite.scale.set(h * sprite.userData.aspect, h, 1);
+                }
             }
-            sprite.scale.set(h * 2, h, 1);
         }
     }
 
-    _labelSprite(text, size, color = '#000000') {
-        const key = `${text}|${size}|${color}`;
+    // Smallest power-of-two texture height covering the on-screen device-pixel
+    // size with a little supersample; capped so a deep zoom can't blow up
+    // texture memory (beyond the cap glyphs soften slightly).
+    _labelTexBucket(devicePx) {
+        let b = 32;
+        const need = devicePx * 1.33;
+        while (b < need && b < 256) b *= 2;
+        return b;
+    }
+
+    // Cached label material at an explicit texture height; aspect (canvas
+    // width / height) is stored on the material so sprites keep proportions
+    // when swapped between resolution buckets.
+    _labelMaterial(text, size, color, texH) {
+        const key = `${text}|${size}|${color}|${texH}`;
         let material = this._labelCache.get(key);
-        if (!material) {
-            const canvas = document.createElement('canvas');
-            // 4× the original glyph box (512×256). Print-resolution exports
-            // supersample the drawing buffer several-fold, and a label drawn
-            // larger than its texture magnifies (blurs) — most likely with a
-            // large label-size setting on a short viewport. All drawing below
-            // scales with the canvas, so the on-screen look is unchanged.
-            canvas.width = 512; canvas.height = 256;
-            const ctx = canvas.getContext('2d');
-            // Heavy weight + a stroke pass in the label ink thickens the glyph
-            // core so the text stays solid when the sprite is minified to its
-            // constant on-screen size (a thin stroke blends with the white
-            // halo and reads grey).
-            ctx.font = '900 184px Helvetica, Arial, sans-serif';
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.lineJoin = 'round';
-            // Thin white halo: wide enough to lift the label off dark atoms,
-            // narrow enough that at print resolution it reads as a crisp
-            // outline instead of a soft grey ring.
-            ctx.strokeStyle = '#ffffff';
-            ctx.lineWidth = 18;
-            ctx.strokeText(text, 256, 128);
-            ctx.strokeStyle = color;
-            ctx.lineWidth = 10;
-            ctx.strokeText(text, 256, 128);
-            ctx.fillStyle = color;
-            ctx.fillText(text, 256, 128);
-            const tex = new THREE.CanvasTexture(canvas);
-            tex.anisotropy = 4;
-            // Mipmaps + trilinear filtering: the sprite is minified when drawn
-            // (≈4× at print-resolution export, more on screen). Without mips,
-            // bilinear minification undersamples the high-contrast glyph/halo
-            // edges and leaves a grey fringe; mips give a properly pre-filtered
-            // level so edges stay clean at any draw size.
-            tex.generateMipmaps = true;
-            tex.minFilter = THREE.LinearMipmapLinearFilter;
-            tex.magFilter = THREE.LinearFilter;
-            material = new THREE.SpriteMaterial({
-                map: tex, depthTest: false, transparent: true,
-            });
-            material.renderOrder = 999;
-            material._cached = true;   // reused across rebuilds — never dispose
-            this._labelCache.set(key, material);
-        }
+        if (material) return material;
+        // Glyph height is fixed by texH; the width grows with the text so
+        // long labels ("C18A", "H14B") never clip.
+        const probe = document.createElement('canvas').getContext('2d');
+        probe.font = `900 ${Math.round(texH * 0.68)}px Helvetica, Arial, sans-serif`;
+        const canvasW = Math.ceil(Math.max(texH * 2,
+            probe.measureText(text).width * 1.12 + texH * 0.4));
+        const canvas = document.createElement('canvas');
+        canvas.width = canvasW;
+        canvas.height = texH;
+        const ctx = canvas.getContext('2d');
+        // Heavy weight + a stroke pass in the label ink thickens the glyph
+        // core so the text stays solid when the sprite is minified.
+        ctx.font = `900 ${Math.round(texH * 0.68)}px Helvetica, Arial, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineJoin = 'round';
+        // White halo: lifts the label off dark atoms and backgrounds.
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = Math.max(2, texH * 0.07);
+        ctx.strokeText(text, canvas.width / 2, texH / 2);
+        // Ink pass in the label colour thickens the glyph core.
+        ctx.strokeStyle = color;
+        ctx.lineWidth = Math.max(1, texH * 0.05);
+        ctx.strokeText(text, canvas.width / 2, texH / 2);
+        ctx.fillStyle = color;
+        ctx.fillText(text, canvas.width / 2, texH / 2);
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.anisotropy = 4;
+        // Mipmaps + trilinear filtering: the sprite can still be minified
+        // (print-resolution exports supersample the drawing buffer), and
+        // without mips bilinear minification undersamples the high-contrast
+        // glyph edges and leaves a grey fringe.
+        tex.generateMipmaps = true;
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        material = new THREE.SpriteMaterial({
+            map: tex, depthTest: false, transparent: true,
+        });
+        material.renderOrder = 999;
+        material._cached = true;   // reused across rebuilds — never dispose
+        material.userData = { aspect: canvasW / texH };
+        this._labelCache.set(key, material);
+        return material;
+    }
+
+    _labelSprite(text, size, color = '#000000') {
+        // Bake at the resolution the label is drawn at in the fitted view;
+        // _updateLabelScales upgrades it if zoom magnifies past this.
+        const dom = this.renderer.domElement;
+        const ratio = (dom.height || 1) / (dom.clientHeight || 1);
+        const texH = this._labelTexBucket(size * ratio);
+        const material = this._labelMaterial(text, size, color, texH);
         const sprite = new THREE.Sprite(material);
         sprite.userData.size = size;
-        const h = size * 0.045;      // initial world size; refined per frame
-        sprite.scale.set(h * 2, h, 1);
+        sprite.userData.text = text;
+        sprite.userData.color = color;
+        sprite.userData.texH = texH;
+        sprite.userData.aspect = material.userData.aspect;
+        const h = size * (this._labelWorldPerPx || 0.045);
+        sprite.scale.set(h * sprite.userData.aspect, h, 1);
         return sprite;
     }
 
@@ -2220,6 +2584,8 @@ export class ThreeViewer {
             m.dispose();
         };
         this.group.traverse((obj) => {
+            // The leader-line buffer is persistent — never dispose it.
+            if (obj === this._leaderLines) return;
             // Sprites share an internal geometry — never dispose it.
             if (obj.geometry && !obj.isSprite) obj.geometry.dispose();
             if (obj.material) {
@@ -2228,6 +2594,7 @@ export class ThreeViewer {
             }
         });
         this.group.clear();
+        this.group.add(this._leaderLines);
         this._labelSprites = [];
         this._labelItems = [];
         this._labelAtoms = [];
@@ -2318,13 +2685,28 @@ const gridKey = (ix, iy) => ix * 73856093 ^ iy * 19349663;
 const GRID_EMPTY = [];
 
 function gridInsert(grid, item, x0, y0, x1, y1) {
+    const keys = [];
     for (let ix = Math.floor(x0 / GRID_CELL); ix <= Math.floor(x1 / GRID_CELL); ix++)
         for (let iy = Math.floor(y0 / GRID_CELL); iy <= Math.floor(y1 / GRID_CELL); iy++) {
             const k = gridKey(ix, iy);
             let arr = grid.get(k);
             if (!arr) grid.set(k, arr = []);
             arr.push(item);
+            keys.push(k);
         }
+    return keys;
+}
+
+// Remove a previously inserted item. Label retries need this: the label's
+// own old rectangle must not block its new search.
+function gridRemove(grid, keys, item) {
+    for (const k of keys) {
+        const arr = grid.get(k);
+        if (!arr) continue;
+        const i = arr.indexOf(item);
+        if (i >= 0) arr.splice(i, 1);
+        if (!arr.length) grid.delete(k);
+    }
 }
 
 function gridLookup(grid, x, y) {

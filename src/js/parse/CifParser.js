@@ -416,6 +416,9 @@ export class CifParser {
         const chainLabel = indices['_atom_site_label_asym_id'];
         const seqAuth = indices['_atom_site_auth_seq_id'];
         const seqLabel = indices['_atom_site_label_seq_id'];
+        // mmCIF carries the PDB record group per atom site; CIF1 files do not
+        // (their atoms simply stay `het: false`).
+        const groupIdx = indices['_atom_site_group_PDB'];
         const hasResidue = [compAuth, compLabel, chainAuth, chainLabel, seqAuth, seqLabel]
             .some(i => i !== undefined);
 
@@ -475,6 +478,7 @@ export class CifParser {
             if (!(uiso === uiso)) uiso = 0;
 
             const atom = { label, element, x, y, z, occupancy, uiso, b: bVal, srcIndex };
+            atom.het = groupIdx !== undefined && row[groupIdx] === 'HETATM';
 
             if (hasResidue) {
                 // Residue name / chain / sequence number drive the cartoon

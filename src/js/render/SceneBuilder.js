@@ -8,7 +8,7 @@
 //   2. covalent bond detection
 //   3. orthographic projection, auto-fit to the viewport
 //   4. emit draw items: spheres, split-colour bond halves, thermal
-//      ellipsoids, unit-cell edges, labels, axis triad
+//      ellipsoids, unit-cell edges, labels
 //
 // Painter's algorithm: items are sorted far-to-near; at equal depth sticks
 // are drawn before spheres so balls sit on top of the bonds entering them.
@@ -16,9 +16,14 @@
 import { Crystal } from '../core/Crystal.js';
 import { SymOp, parseSymOps, spaceGroupOps } from '../core/SymOps.js';
 import { BondDetector } from '../core/BondDetector.js';
-import { ElementData, shadeColor, luminance, schemeColor, rainbowColor } from '../core/ElementData.js';
+import { ElementData, shadeColor, luminance, schemeColor, rainbowColor, litColor, diffuseIrradiance, mixColor } from '../core/ElementData.js';
 import { buildRibbon, buildNucleic } from './Ribbon.js';
 import { eigenSymmetric3x3, PROBABILITY_FACTOR } from '../core/Eigen.js';
+
+// Ellipsoid ribbon-ring tube radius as a fraction of the ring radius. Shared
+// by the WebGL torus (TorusGeometry(1, RING_TUBE)) and the SVG stroke width so
+// the rings read the same thickness in the 3D view and the export.
+export const RING_TUBE = 0.03;
 
 export const DEFAULT_STYLE = {
     representation: 'ortep', // ballstick | sticks | wire | spacefill | ortep | ribbon | points
@@ -44,6 +49,8 @@ export const DEFAULT_STYLE = {
     cartoonStyle: 'cartoon',   // cartoon | ribbon | carty | trace | angular | cylinders | spring | putty
     chainPalette: 'classic',   // 'classic' | a palette name from Palettes.js (by-chain mode)
     metalEnv: true,            // cartoon: draw metal centres + coordination shell
+    showLigands: true,         // cartoon: draw HETATM ligands as ball & stick
+    ligandColor: '#e67e22',    // monochrome ligand colour over the cartoon
     cartoonScale: 1.2,         // global cartoon thickness / width multiplier
     helixScale: 1.2,           // alpha-helix coil size multiplier
     strandScale: 1.2,          // beta-strand width multiplier (arrowheads follow)
@@ -69,13 +76,16 @@ export const DEFAULT_STYLE = {
     ellipsoidOpacity: 1.0,     // opaque shells by default (WebXTL / publication style)
     ellipsoidOutline: true,
     ortepStyle: false,          // classical hatched-ellipsoid ORTEP look (3D viewer)
-    ringColor: '#e8e8e8',      // ribbon-ring colour on the ellipsoids (near-white)
+    showRings: true,            // WebXTL ribbon rings on the ellipsoids
+    ringColor: '#cdcdcd',      // ribbon-ring colour on the ellipsoids (light grey)
 
     // --- labels ---------------------------------------------------------------
     showLabels: 'cif',         // none | element | cif  (cif = deposited atom label)
-    labelSize: 11,
+    labelSize: 20,
     labelColor: '#000000',     // atom-label ink (3D viewer + SVG export)
-    labelDistance: 4,          // px gap between an atom's edge and its label
+    labelDistance: 4,          // 0 = label on the atom; ≥4 = px gap atom edge→label
+    labelLeaders: true,        // thin line from every label back to its atom
+    leaderWidth: 0.7,          // leader-line thickness in px (SVG export + 3D)
     labelOptimize: false,      // greedy collision-avoiding placement; off = fixed radial offset
     hideHydrogenLabels: false, // skip labels on hydrogen atoms
     hideLabelsOn: 'none',      // none | selected | all — 'all' hides labels here too;
@@ -85,13 +95,45 @@ export const DEFAULT_STYLE = {
     showCell: false,             // WebXTL default: off → deposited atoms only
     cellColor: '#404040',
     cellWidth: 1.4,
-    showAxes: true,
     supercell: [0, 0, 0],      // [na, nb, nc] neighbouring cells on each side
-    clip: true,                // clip drawing to the (super)cell boundary
+    clip: true,                // draw (super)cell content as whole molecules
     background: '#ffffff',
 };
 
 // Atom sphere radius (Å) for a representation. Exported for the WebGL viewer.
+// Label centre offset from the atom centre, in px (shared by the WebGL and
+// SVG placement passes so both agree). distance 0 puts the label on the
+// atom; from the default (4) upwards it is the gap between the atom's edge
+// and the label's edge. The 0→4 ramp keeps the slider continuous instead of
+// jumping from the atom centre to outside the atom at the first step.
+export function labelOffset(ownR, halfLabel, distance) {
+    const rest = ownR + halfLabel;
+    const d = distance ?? 4;
+    if (d <= 0) return 0;
+    if (d >= 4) return rest + d;
+    return (rest + 4) * (d / 4);
+}
+
+// Leader line tying a label back to its atom: from the atom's edge to the
+// label-rectangle edge that faces the atom. Returns null only when the two
+// touch (label on the atom) — with leader lines on, every label gets one,
+// so the drawing stays consistent.
+export function leaderSegment(ax, ay, ar, lx, ly, hw, hh) {
+    const dx = Math.max(Math.abs(lx - ax) - hw, 0);
+    const dy = Math.max(Math.abs(ly - ay) - hh, 0);
+    if (Math.hypot(dx, dy) <= ar + 0.5) return null;
+    const d = Math.hypot(lx - ax, ly - ay) || 1;
+    const ux = (lx - ax) / d, uy = (ly - ay) / d;
+    // label-rectangle edge facing the atom
+    const t = Math.min(
+        Math.abs(ux) > 1e-9 ? hw / Math.abs(ux) : Infinity,
+        Math.abs(uy) > 1e-9 ? hh / Math.abs(uy) : Infinity);
+    return {
+        x1: ax + ux * ar, y1: ay + uy * ar,
+        x2: lx - ux * t, y2: ly - uy * t,
+    };
+}
+
 export function sphereRadius(atom, style) {
     const el = atom.element;
     const cov = ElementData.covalent(el);
@@ -140,13 +182,22 @@ export class SceneBuilder {
      * @param {number} height    viewport height px
      * @param {number} zoom      user zoom factor (1 = auto-fit)
      */
-    static build(structure, style, camera, width, height, zoom = 1) {
+    static build(structure, style, camera, width, height, zoom = 1, hiddenKeys = null) {
         const crystal = new Crystal(structure.cell);
         const hasCell = structure.cellIsReal !== false;
 
         // --- 1. symmetry + supercell expansion ------------------------------
         const ops = SceneBuilder._resolveOps(structure, style);
         const atoms = SceneBuilder._expand(structure.atoms, ops, style, crystal, hasCell);
+
+        // Atoms hidden in the interactive viewer (selection → Hide) must not
+        // reappear in the export: mark them invisible so the clip filter below
+        // drops them and repairs the bond list, exactly like clipped atoms.
+        if (hiddenKeys && hiddenKeys.size) {
+            for (const a of atoms) {
+                if (hiddenKeys.has(SceneBuilder.atomKey(a))) a.visible = false;
+            }
+        }
 
         if (!style.showHydrogens) {
             for (let i = atoms.length - 1; i >= 0; i--) {
@@ -158,17 +209,50 @@ export class SceneBuilder {
         // Detected on the FULL expanded set (including atoms just outside the
         // clip box) so molecules stay connected across cell boundaries.
         const bondAtoms = atoms.map(a => ({ element: a.element, x: a.cart[0], y: a.cart[1], z: a.cart[2] }));
-        // Point clouds and cartoons draw no bonds — skip detection entirely.
-        const noBonds = style.representation === 'points' || style.representation === 'ribbon';
-        let bonds = bondAtoms.length > 1 && !noBonds
-            ? BondDetector.detect(bondAtoms, {
+        // Point clouds draw no bonds; cartoons draw none either — except the
+        // HETATM ligands, which become ball & stick on top of the ribbon
+        // (showLigands). That subset is small, so detection stays cheap.
+        const ligandMode = style.representation === 'ribbon' && style.showLigands;
+        const noBonds = style.representation === 'points'
+            || (style.representation === 'ribbon' && !ligandMode);
+        let bonds = [];
+        let ligandSet = null;
+        if (ligandMode) {
+            // Waters are solvent, not ligands; everything else HETATM reads.
+            const lig = atoms.filter(a => a.het && a.resName !== 'HOH');
+            ligandSet = new Set(lig);
+            if (lig.length > 1) {
+                const sub = BondDetector.detect(
+                    lig.map(a => ({ element: a.element, x: a.cart[0], y: a.cart[1], z: a.cart[2] })),
+                    {
+                        crystal: null,
+                        periodic: false,
+                        mode: style.bondMode,
+                        metalThreshold: style.metalThreshold,
+                        nonMetalThreshold: style.nonMetalThreshold,
+                    });
+                const idxOf = new Map();
+                atoms.forEach((a, i) => idxOf.set(a, i));
+                bonds = sub.map(b => ({ a: idxOf.get(lig[b.a]), b: idxOf.get(lig[b.b]) }));
+            }
+        } else if (bondAtoms.length > 1 && !noBonds) {
+            bonds = BondDetector.detect(bondAtoms, {
                 crystal: null,
                 periodic: false,
                 mode: style.bondMode,
                 metalThreshold: style.metalThreshold,
                 nonMetalThreshold: style.nonMetalThreshold,
-            })
-            : [];
+            });
+        }
+
+        // Cell content as whole molecules: keep those connected components
+        // whose centroid lies in the (super)cell and draw them complete — no
+        // dangling bonds or lone clipped atoms at the faces.
+        if (style.clip && hasCell && style.showCell !== false) {
+            const [na, nb, nc] = style.supercell || [0, 0, 0];
+            SceneBuilder.selectWholeMolecules(atoms, bonds, crystal,
+                [-na, -nb, -nc], [1 + na, 1 + nb, 1 + nc]);
+        }
 
         // --- 2b. clip: keep only atoms inside the box for drawing ------------
         if (atoms.some(a => a.visible === false)) {
@@ -208,13 +292,17 @@ export class SceneBuilder {
         }
 
         if (!atoms.length && !(style.showCell && hasCell)) {
-            return { width, height, items: [], overlay: [], stats: { atoms: 0, bonds: 0 } };
+            return { width, height, items: [], stats: { atoms: 0, bonds: 0 } };
         }
 
         // Pad the bounding box by the largest radius so spheres are not cut.
         let maxR = 0.5;
         for (const atom of atoms) {
-            const r = sphereRadius(atom, style);
+            // Ligand balls use the ball-and-stick radius: the fit box must
+            // contain them, not just the cartoon's label keep-out dot.
+            const r = ligandSet && ligandSet.has(atom)
+                ? sphereRadius(atom, { ...style, representation: 'ballstick' })
+                : sphereRadius(atom, style);
             if (r > maxR) maxR = r;
         }
         minX -= maxR; maxX += maxR; minY -= maxR; maxY += maxR;
@@ -233,6 +321,39 @@ export class SceneBuilder {
         }
 
         const depthSpan = Math.max(1e-6, maxDepth - minDepth);
+
+        // --- light rig (shared by ribbons here and sphere gradients in the
+        // SvgRenderer) ---------------------------------------------------------
+        // The viewer's LIVE lights when the app mirrors them
+        // (style.lighting ← ThreeViewer.getViewLighting), else the viewer's
+        // default rig in model coordinates so headless exports match the
+        // on-screen look. Shading runs in LINEAR space (litColor) exactly like
+        // three.js, so identical base colours land at identical tones in both.
+        const unit3 = (v) => {
+            const l = Math.hypot(v[0], v[1], v[2]) || 1;
+            return [v[0] / l, v[1] / l, v[2] / l];
+        };
+        const lights = style.lighting || {
+            ambient: style.ambientIntensity ?? 0.45,
+            key: { dir: unit3([10, 10, 10]), intensity: style.keyIntensity ?? 0.55 },
+            fill: { dir: unit3([-10, -4, -8]), intensity: style.fillIntensity ?? 0.2 },
+        };
+        // Sphere shading: irradiance of a normal aimed at the key light
+        // (highlight), one perpendicular (mid), one opposed (terminator), plus
+        // the highlight's screen position from the projected key direction.
+        const kv = lights.key ? lights.key.dir : unit3([10, 10, 10]);
+        const vv = unit3(camera.view);
+        const vdk = vv[0] * kv[0] + vv[1] * kv[1] + vv[2] * kv[2];
+        const nMid = unit3([vv[0] - kv[0] * vdk, vv[1] - kv[1] * vdk, vv[2] - kv[2] * vdk]);
+        const kd = camera.projectDir(kv[0], kv[1], kv[2]);
+        const kdl = Math.hypot(kd.sx, kd.sy) || 1;
+        const sphereLight = {
+            cx: Math.max(0.12, Math.min(0.88, 0.5 + 0.32 * (kd.sx / kdl))),
+            cy: Math.max(0.12, Math.min(0.88, 0.5 + 0.32 * (kd.sy / kdl))),
+            irrHi: diffuseIrradiance(kv, lights),
+            irrMid: diffuseIrradiance(nMid, lights),
+            irrLo: diffuseIrradiance([-kv[0], -kv[1], -kv[2]], lights),
+        };
 
         // --- 4. draw items ----------------------------------------------------
         const items = [];
@@ -337,7 +458,7 @@ export class SceneBuilder {
                 // Only the camera-facing half is drawn: the opaque shell hides
                 // the back of each ring, exactly like the 3D viewer's depth
                 // test — drawing full circles would look like a wire mesh.
-                if (atom.element !== 'H') {
+                if (atom.element !== 'H' && style.showRings !== false) {
                     const eig = eigenSymmetric3x3(U);
                     if (eig) {
                         const vecs = eig.vectors;
@@ -384,7 +505,17 @@ export class SceneBuilder {
                                 const pts = [];
                                 for (const s of run) pts.push(sx[s % N], sy[s % N]);
                                 if (run.length >= N) pts.push(pts[0], pts[1]);
-                                items.push({ type: 'ring', prio: 3, depth: atom.depth, pts, color: style.ringColor });
+                                items.push({
+                                    type: 'ring', prio: 3, depth: atom.depth, pts,
+                                    color: style.ringColor,
+                                    // Stroke = the world-space tube diameter
+                                    // projected to px, matching the WebGL torus
+                                    // (TorusGeometry(1, RING_TUBE) scaled by the
+                                    // ellipsoid axes) so both read the same
+                                    // thickness at any figure scale.
+                                    width: Math.max(0.6,
+                                        RING_TUBE * (axes[j] + axes[k]) * scale),
+                                });
                             }
                         }
                     }
@@ -399,35 +530,66 @@ export class SceneBuilder {
             // Protein cartoon plus nucleic-acid cartoon (backbone + bases).
             const ribbons = buildRibbon(atoms, style)
                 .concat(buildNucleic(atoms, style));
-            // View-relative key light: RCSB keeps the figure lit from the
-            // viewer's upper-left at any orientation, so the shading reads as
-            // consistent 3D form instead of going dark when the structure is
-            // turned. Normals are flipped toward the viewer (two-sided) so the
-            // back of a ribbon shades like its front.
-            const unit = (v) => {
-                const l = Math.hypot(v[0], v[1], v[2]) || 1;
-                return [v[0] / l, v[1] / l, v[2] / l];
-            };
-            const vn = unit(camera.view);
-            const un = unit(camera.up);
-            const rn = unit(camera.right);
-            const L = unit([
-                vn[0] * 0.8 + un[0] * 0.5 - rn[0] * 0.35,
-                vn[1] * 0.8 + un[1] * 0.5 - rn[1] * 0.35,
-                vn[2] * 0.8 + un[2] * 0.5 - rn[2] * 0.35,
-            ]);
+            // Shading uses the shared linear-space rig (`lights` above); the
+            // normals are the welded smooth normals computed below.
+            const vn = unit3(camera.view);
+            const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+            const cross3 = (a, b) => [
+                a[1] * b[2] - a[2] * b[1],
+                a[2] * b[0] - a[0] * b[2],
+                a[0] * b[1] - a[1] * b[0],
+            ];
+
+            // Smooth (welded) vertex normals, mirroring the WebGL mesh's
+            // computeVertexNormals(): each quad's area-weighted face normal is
+            // accumulated into its four corner vertices (keyed by rounded
+            // position so shared ring / station vertices weld), then the sums
+            // are normalised. Shading with these instead of per-quad face
+            // normals is what turns the faceted "flat patch" look into the
+            // same continuous satin the 3D viewer shows.
+            const weld = new Map();
+            const keyOf = (p) => Math.round(p[0] * 1e4) + ',' +
+                Math.round(p[1] * 1e4) + ',' + Math.round(p[2] * 1e4);
             for (const q of ribbons) {
-                const e1 = [q.pts[1][0] - q.pts[0][0], q.pts[1][1] - q.pts[0][1], q.pts[1][2] - q.pts[0][2]];
-                const e2 = [q.pts[3][0] - q.pts[0][0], q.pts[3][1] - q.pts[0][1], q.pts[3][2] - q.pts[0][2]];
-                const n = [
-                    e1[1] * e2[2] - e1[2] * e2[1],
-                    e1[2] * e2[0] - e1[0] * e2[2],
-                    e1[0] * e2[1] - e1[1] * e2[0],
-                ];
-                const nl = Math.hypot(n[0], n[1], n[2]) || 1;
-                let nx = n[0] / nl, ny = n[1] / nl, nz = n[2] / nl;
-                if (nx * vn[0] + ny * vn[1] + nz * vn[2] < 0) { nx = -nx; ny = -ny; nz = -nz; }
-                const lam = Math.max(0, nx * L[0] + ny * L[1] + nz * L[2]);
+                const n = cross3(sub3(q.pts[1], q.pts[0]), sub3(q.pts[3], q.pts[0]));
+                for (const p of q.pts) {
+                    const k = keyOf(p);
+                    const acc = weld.get(k);
+                    if (acc) { acc[0] += n[0]; acc[1] += n[1]; acc[2] += n[2]; }
+                    else weld.set(k, [n[0], n[1], n[2]]);
+                }
+            }
+            for (const acc of weld.values()) {
+                const l = Math.hypot(acc[0], acc[1], acc[2]) || 1;
+                acc[0] /= l; acc[1] /= l; acc[2] /= l;
+            }
+            // Linear-space diffuse irradiance at a corner from its smooth
+            // normal, flipped toward the viewer (two-sided) so ribbon backs
+            // shade like their fronts — same as the DoubleSide material in 3D.
+            const irrAt = (p) => {
+                let n = weld.get(keyOf(p));
+                if (!n) return lights.ambient ?? 0.45;
+                if (n[0] * vn[0] + n[1] * vn[1] + n[2] * vn[2] < 0) {
+                    n = [-n[0], -n[1], -n[2]];
+                }
+                return diffuseIrradiance(n, lights);
+            };
+            // 'flatShading' presets (contour cartoon) draw unlit vertex colours
+            // in the 3D viewer (MeshBasicMaterial); match that here.
+            const unlit = style.flatShading === true;
+            const shade = (color, irr) => unlit ? color : litColor(color, irr);
+            // Depth cue parity with the viewer's fog: fade distant geometry
+            // toward the background colour by the same normalised depth.
+            const bg = (style.background && style.background !== 'none')
+                ? style.background : null;
+            const fadeOf = (depth) => (bg && style.depthShade > 0)
+                ? ((depth - minDepth) / depthSpan) * style.depthShade * 0.55 : 0;
+            const cue = (color, depth) => {
+                const f = fadeOf(depth);
+                return f > 0 ? mixColor(color, bg, f) : color;
+            };
+
+            for (const q of ribbons) {
                 const pts = [];
                 let dsum = 0;
                 for (const p of q.pts) {
@@ -435,12 +597,44 @@ export class SceneBuilder {
                     pts.push(pr.sx * scale + offX, pr.sy * scale + offY);
                     dsum += pr.depth;
                 }
-                items.push({
-                    type: 'poly', prio: 1, depth: dsum / q.pts.length,
-                    pts,
-                    // Soft ambient + diffuse: bright, clean RCSB-style satin.
-                    color: shadeColor(q.color, -0.08 + 0.40 * lam),
-                });
+                const qdepth = dsum / q.pts.length;
+                const i0 = irrAt(q.pts[0]), i1 = irrAt(q.pts[1]);
+                const i2 = irrAt(q.pts[2]), i3 = irrAt(q.pts[3]);
+                const item = {
+                    type: 'poly', prio: 1, depth: qdepth, pts,
+                    color: cue(shade(q.color, (i0 + i1 + i2 + i3) / 4), qdepth),
+                };
+                if (!unlit) {
+                    // Two candidate gradient axes across the quad; pick the one
+                    // along which the irradiance changes most, so the gradient
+                    // removes the dominant banding while the genuinely-flat
+                    // direction stays a single tone.
+                    const aA = (i0 + i3) / 2, bA = (i1 + i2) / 2;  // p0p3 → p1p2
+                    const aB = (i0 + i1) / 2, bB = (i3 + i2) / 2;  // p0p1 → p3p2
+                    const dA = Math.abs(aA - bA), dB = Math.abs(aB - bB);
+                    const TH = 0.06;   // below this the quad reads as flat
+                    if (Math.max(dA, dB) >= TH) {
+                        const useA = dA >= dB;
+                        const la = useA ? aA : aB, lb = useA ? bA : bB;
+                        let x1, y1, x2, y2;
+                        if (useA) {   // mid(p0,p3) → mid(p1,p2)
+                            x1 = (pts[0] + pts[6]) / 2; y1 = (pts[1] + pts[7]) / 2;
+                            x2 = (pts[2] + pts[4]) / 2; y2 = (pts[3] + pts[5]) / 2;
+                        } else {      // mid(p0,p1) → mid(p3,p2)
+                            x1 = (pts[0] + pts[2]) / 2; y1 = (pts[1] + pts[3]) / 2;
+                            x2 = (pts[6] + pts[4]) / 2; y2 = (pts[7] + pts[5]) / 2;
+                        }
+                        // A (near) zero-length gradient axis would not render;
+                        // fall back to the flat fill for degenerate quads.
+                        if (Math.hypot(x2 - x1, y2 - y1) > 0.5) {
+                            item.grad = { x1, y1, x2, y2,
+                                c1: cue(shade(q.color, la), qdepth),
+                                c2: cue(shade(q.color, lb), qdepth) };
+                            item.color = cue(shade(q.color, (la + lb) / 2), qdepth);
+                        }
+                    }
+                }
+                items.push(item);
             }
         }
 
@@ -453,13 +647,26 @@ export class SceneBuilder {
         // "bond" is an intermolecular contact (H-bond, coordination, …).
         // The "points" representation is a pure atom-site point cloud: no bonds.
         const bondSegs = [];   // screen-space segments, for label placement
-        for (const bond of (style.representation === 'points' || isRibbon) ? [] : bonds) {
+        for (const bond of style.representation === 'points' ? [] : bonds) {
             const A = atoms[bond.a], B = atoms[bond.b];
             const dashed = style.symmetryBonds && A.molTag !== B.molTag;
             bondSegs.push({
                 x1: A.px, y1: A.py, x2: B.px, y2: B.py,
                 w: style.representation === 'wire' ? 1 : bondDiameterPx,
             });
+
+            // Cartoon ligands: one solid stick in the ligand accent colour,
+            // slightly darkened so the bond reads against its own balls.
+            // Sorted in front of everything (overlay): a ligand in a buried
+            // pocket still reads on the cartoon, like the reference figures.
+            if (ligandMode) {
+                items.push({
+                    type: 'stick', prio: 1, depth: minDepth - 1,
+                    x1: A.px, y1: A.py, x2: B.px, y2: B.py,
+                    color: shadeColor(style.ligandColor, -0.18), width: bondDiameterPx * 1.2,
+                });
+                continue;
+            }
 
             if (style.representation === 'wire') {
                 // Wireframe: hairline segments (no 3D stick diameter).
@@ -509,15 +716,25 @@ export class SceneBuilder {
             });
         }
 
-        // Spheres.
-        if (showSpheres) {
+        // Spheres. Cartoons add the ligand balls on top of the ribbon: they
+        // take the ball-and-stick radius (the ribbon representation itself
+        // keeps only a label keep-out dot) and the monochrome ligand colour.
+        if (showSpheres || ligandSet) {
             for (const atom of atoms) {
-                if (atom.rPx <= 0) continue;
-                const color = atomColorOf(atom);
+                const isLig = ligandSet ? ligandSet.has(atom) : false;
+                if (!showSpheres && !isLig) continue;
+                const r = isLig
+                    ? sphereRadius(atom, {
+                        ...style, representation: 'ballstick',
+                        atomScale: (style.atomScale ?? 0.30) * 1.1,
+                      }) * scale
+                    : atom.rPx;
+                if (r <= 0) continue;
+                const color = isLig ? style.ligandColor : atomColorOf(atom);
                 const t = (atom.depth - minDepth) / depthSpan; // 0 near .. 1 far
                 items.push({
-                    type: 'sphere', prio: 2, depth: atom.depth,
-                    x: atom.px, y: atom.py, r: atom.rPx,
+                    type: 'sphere', prio: 2, depth: isLig ? minDepth - 1 : atom.depth,
+                    x: atom.px, y: atom.py, r,
                     color,
                     outline: luminance(color) > 0.82 ? '#707070' : null,
                     shade: style.depthShade > 0 ? t * style.depthShade * 0.55 : 0,
@@ -527,6 +744,7 @@ export class SceneBuilder {
 
         // Labels (always on top, own layer).
         const labels = [];
+        const leaders = [];   // leader lines tying displaced labels to atoms
         if (style.showLabels !== 'none' && style.hideLabelsOn !== 'all') {
             // Greedy screen-space placement: for each atom try candidate
             // positions (radial outward first, then rotated around the atom)
@@ -541,6 +759,7 @@ export class SceneBuilder {
                 .sort((i, j) =>
                     Math.hypot(atoms[j].px - cx, atoms[j].py - cy) -
                     Math.hypot(atoms[i].px - cx, atoms[i].py - cy));
+            const records = [];
             for (const i of order) {
                 const atom = atoms[i];
                 // Optionally skip hydrogens (mirrors the 3D viewer).
@@ -556,65 +775,104 @@ export class SceneBuilder {
                 const hh = size * 0.55 + 1;
                 const ownR = drawR[i] || atom.rPx || 4;
                 const base = Math.atan2(atom.py - cy, atom.px - cx);
-                const off = ownR + Math.max(hw, hh) + (style.labelDistance ?? 4);
-                let best;
-                if (style.labelOptimize === false) {
-                    // Fixed radial placement (mirrors the 3D viewer's
-                    // "Optimize placement" being off): no collision search.
-                    best = { x: atom.px + Math.cos(base) * off, y: atom.py + Math.sin(base) * off };
-                } else {
-                    best = null;
-                    let bestScore = Infinity;
+                // Direction-aware half-extent: the label is a rectangle, so the
+                // offset must clear the box along `base`. max(hw,hh) under-
+                // estimates diagonals, letting a corner clip the atom (and
+                // lose its leader line) once labels grow.
+                const support = hw * Math.abs(Math.cos(base)) +
+                    hh * Math.abs(Math.sin(base));
+                const off = labelOffset(ownR, support, style.labelDistance);
+                records.push({
+                    i, atom, text, size, hw, hh, off, base, ownR,
+                    depth: atom.depth, score: 0,
+                });
+            }
+            // Direction × distance search: two escape rings × twelve
+            // directions, scored by the fraction of the label's area
+            // covered by atoms / bonds / placed labels, plus a small
+            // penalty per ring so labels stay as close as a free spot
+            // allows. The cap (~one label width beyond the preferred
+            // distance) keeps every label beside its atom; a leader line
+            // bridges any remaining gap. Mirrors ThreeViewer._labelScore.
+            const search = (rec) => {
+                let best = null, bestScore = Infinity;
+                const area = rec.hw * rec.hh;
+                const step = Math.max(rec.hw, rec.hh) + 2;
+                for (let ring = 0; ring < 2; ring++) {
+                    const rad = rec.off + ring * step;
                     for (let k = 0; k < 12; k++) {
-                        const ang = base + k * Math.PI / 6;
-                        const lx = atom.px + Math.cos(ang) * off;
-                        const ly = atom.py + Math.sin(ang) * off;
-                        let score = 0;
+                        const ang = rec.base + k * Math.PI / 6;
+                        const lx = rec.atom.px + Math.cos(ang) * rad;
+                        const ly = rec.atom.py + Math.sin(ang) * rad;
+                        let score = ring * 0.6;
                         for (let j = 0; j < atoms.length; j++) {
-                            if (j === i) continue;
+                            if (j === rec.i) continue;
                             const o = atoms[j];
                             const or = drawR[j] || o.rPx || 2;
-                            if (Math.abs(lx - o.px) < hw + or + 1 &&
-                                Math.abs(ly - o.py) < hh + or + 1) score += 2;
+                            const ox = rec.hw + or - Math.abs(lx - o.px);
+                            const oy = rec.hh + or - Math.abs(ly - o.py);
+                            if (ox > 0 && oy > 0) score += (ox * oy) / area;
                         }
                         for (const s of bondSegs) {
-                            if (segDist(lx, ly, s) < hh + s.w / 2 + 1) score += 2;
+                            if (segDist(lx, ly, s) < rec.hh + s.w / 2 + 1) score += 0.75;
                         }
                         for (const p of placed) {
-                            if (Math.abs(lx - p.x) < hw + p.hw + 2 &&
-                                Math.abs(ly - p.y) < hh + p.hh + 2) score += 3;
+                            if (p.rec === rec) continue;
+                            const ox = rec.hw + p.hw - Math.abs(lx - p.x);
+                            const oy = rec.hh + p.hh - Math.abs(ly - p.y);
+                            if (ox > 0 && oy > 0) score += 1.5 * (ox * oy) / area;
                         }
-                        if (score === 0) { best = { x: lx, y: ly }; break; }
                         if (score < bestScore) { bestScore = score; best = { x: lx, y: ly }; }
                     }
                 }
-                placed.push({ x: best.x, y: best.y, hw, hh });
-                labels.push({
-                    type: 'label', depth: atom.depth,
+                return { best, score: bestScore };
+            };
+            for (const rec of records) {
+                let best, score = 0;
+                if (style.labelOptimize === false) {
+                    // Fixed radial placement (mirrors the 3D viewer's
+                    // "Optimize placement" being off): no collision search.
+                    best = { x: rec.atom.px + Math.cos(rec.base) * rec.off,
+                             y: rec.atom.py + Math.sin(rec.base) * rec.off };
+                } else {
+                    const r = search(rec);
+                    best = r.best;
+                    score = rec.score = r.score;
+                }
+                rec.placed = { x: best.x, y: best.y, hw: rec.hw, hh: rec.hh, rec };
+                rec.label = {
+                    type: 'label', depth: rec.depth,
                     x: best.x, y: best.y,
-                    text, size,
-                });
+                    text: rec.text, size: rec.size,
+                };
+                placed.push(rec.placed);
+                labels.push(rec.label);
             }
-        }
-
-        // Axis triad overlay (fixed corner widget, Mercury-style).
-        const overlay = [];
-        if (style.showAxes) {
-            const axes = [
-                { v: [crystal.a, 0, 0], label: 'a' },
-                { v: [0, crystal.b, 0], label: 'b' },
-                { v: [0, 0, crystal.c], label: 'c' },
-            ];
-            const len = 42; // px
-            const ox = 56, oy = height - 48;
-            for (const ax of axes) {
-                const n = Math.hypot(...ax.v) || 1;
-                const d = camera.projectDir(ax.v[0] / n, ax.v[1] / n, ax.v[2] / n);
-                const dl = Math.hypot(d.sx, d.sy) || 1;
-                const ex = ox + d.sx / dl * len;
-                const ey = oy + d.sy / dl * len;
-                overlay.push({ type: 'axisLine', x1: ox, y1: oy, x2: ex, y2: ey });
-                overlay.push({ type: 'axisLabel', x: ox + d.sx / dl * (len + 10), y: oy + d.sy / dl * (len + 10) + 4, text: ax.label });
+            if (style.labelOptimize !== false) {
+                // Refinement: re-place the labels that still overlap
+                // something, worst first, now that all others are final.
+                const retry = records.filter(r => r.score > 0)
+                    .sort((a, b) => b.score - a.score);
+                for (const rec of retry) {
+                    const { best, score } = search(rec);
+                    rec.score = score;
+                    rec.placed.x = best.x; rec.placed.y = best.y;
+                    rec.label.x = best.x; rec.label.y = best.y;
+                }
+            }
+            // Leader lines: every label gets a thin line back to its atom
+            // (toggle: labelLeaders), so the drawing reads consistently
+            // without the user moving anything by hand.
+            if (style.labelLeaders !== false) {
+                for (const rec of records) {
+                    const seg = leaderSegment(rec.atom.px, rec.atom.py, rec.ownR,
+                        rec.label.x, rec.label.y, rec.hw, rec.hh);
+                    if (seg) leaders.push({
+                        x1: seg.x1, y1: seg.y1, x2: seg.x2, y2: seg.y2,
+                        color: style.labelColor ?? '#000000',
+                        width: style.leaderWidth ?? 0.7,
+                    });
+                }
             }
         }
 
@@ -623,12 +881,57 @@ export class SceneBuilder {
         labels.sort((p, q) => q.depth - p.depth);
 
         return {
-            width, height, items, labels, overlay,
+            width, height, items, labels, leaders, sphereLight,
             stats: { atoms: atoms.length, bonds: bonds.length },
         };
     }
 
     // --- helpers ---------------------------------------------------------------
+
+    // Stable identity key for an expanded atom — identical format to
+    // ThreeViewer._atomKey so the viewer's hidden/selected sets map onto the
+    // SVG pipeline's expanded atoms.
+    static atomKey(a) {
+        return `${a.element}|${a.label || ''}|${a.cart[0].toFixed(3)},${a.cart[1].toFixed(3)},${a.cart[2].toFixed(3)}`;
+    }
+
+    // Whole-molecule cell content. Connected components over the FULL expanded
+    // set (bonds within one symmetry copy only — dashed symmetry contacts are
+    // skipped so neighbouring molecules never merge) are individual molecule
+    // copies. A component is drawn complete iff its centroid falls inside the
+    // (super)cell, giving ~Z neat whole molecules in the box with only slight
+    // face overflow — no dangling bonds, no lone clipped atoms. Shared by the
+    // SVG and WebGL paths.
+    static selectWholeMolecules(atoms, bonds, crystal, lo, hi) {
+        const parent = new Array(atoms.length);
+        for (let i = 0; i < atoms.length; i++) parent[i] = i;
+        const find = (x) => {
+            while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; }
+            return x;
+        };
+        for (const b of bonds) {
+            const A = atoms[b.a], B = atoms[b.b];
+            if (A.symTag !== B.symTag || A.molTag !== B.molTag) continue;
+            const ra = find(b.a), rb = find(b.b);
+            if (ra !== rb) parent[ra] = rb;
+        }
+        const comps = new Map();
+        for (let i = 0; i < atoms.length; i++) {
+            const r = find(i);
+            let list = comps.get(r);
+            if (!list) comps.set(r, list = []);
+            list.push(i);
+        }
+        for (const idx of comps.values()) {
+            let X = 0, Y = 0, Z = 0;
+            for (const i of idx) { X += atoms[i].cart[0]; Y += atoms[i].cart[1]; Z += atoms[i].cart[2]; }
+            const f = crystal.cartToFrac(X / idx.length, Y / idx.length, Z / idx.length);
+            const inside = f.x >= lo[0] && f.x <= hi[0] &&
+                           f.y >= lo[1] && f.y <= hi[1] &&
+                           f.z >= lo[2] && f.z <= hi[2];
+            for (const i of idx) atoms[i].visible = inside;
+        }
+    }
 
     static _resolveOps(structure, style) {
         const identity = SymOp.parse('x,y,z');
@@ -705,6 +1008,9 @@ export class SceneBuilder {
                         chain: atom.chain,
                         resSeq: atom.resSeq,
                         ss: atom.ss,
+                        // HETATM flag — the cartoon's showLigands overlay
+                        // draws these residues as ball & stick on top.
+                        het: atom.het,
                         cart,
                         // molTag identifies the molecule copy (symmetry op
                         // index); bonds between different molTags are

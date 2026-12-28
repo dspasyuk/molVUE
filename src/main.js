@@ -9,7 +9,7 @@ import { PROTEIN_PALETTE, NUCLEIC_PALETTE, SS_COLORS } from './js/render/Ribbon.
 import { schemeColor, rainbowColor } from './js/core/ElementData.js';
 import { setPngDpi } from './js/core/PngDpi.js';
 import { fetchStructure } from './js/core/StructureFetch.js';
-import { recordWebM, recordGif, videoExportSupported } from './js/export/VideoExport.js';
+import { recordWebM, recordGif, recordApng, videoExportSupported } from './js/export/VideoExport.js';
 
 // Default demo structure (SHELXL CIF with ADPs), loaded at boot — users swap
 // it via File → Open or by dropping a file on the panel. Copied from
@@ -104,6 +104,23 @@ function syncExportLabelScale() {
 window.addEventListener('resize', syncExportLabelScale);
 syncExportLabelScale();
 
+// The SVG pipeline has its own camera, independent of the WebGL viewer's
+// trackball/spin orientation — without this sync every export would come out
+// in the default view no matter how the user rotated the model. Copying the
+// viewer's basis (camera rotation ∘ inverse model-spin) right before export
+// makes the saved SVG WYSIWYG, including roll. The SVG figure always
+// auto-fits the model to the canvas, so viewer zoom/pan are intentionally
+// not carried over.
+function syncExportView() {
+    mv.setView({
+        basis: view3d.getViewBasis(),
+        lighting: view3d.getViewLighting(),
+    });
+    // Atoms hidden on screen (selection → Hide / isolate) must stay hidden in
+    // the exported SVG; the viewer is the source of truth for that set.
+    mv.setHiddenKeys(view3d.getHiddenKeys());
+}
+
 // Crystallographic convention: in a screw-axis symbol the first digit is the
 // axis order and the rest are subscripts (P 21/c → P 2₁/c, P 21 21 21 →
 // P 2₁ 2₁ 2₁). Only multi-digit runs are converted, so rotation axes
@@ -162,7 +179,28 @@ function looksProtein(s) {
             residues.add(`${a.chain || ''}:${a.resSeq}`);
         }
     }
-    return residues.size >= 20 && ca >= s.atoms.length * 0.08;
+    // Absolute CA-residue count, not a fraction of all atoms: a protein–DNA
+    // complex or a heavily solvated entry carries so many non-protein atoms
+    // that a CA/atom ratio under-detects it and leaves a genuine protein in
+    // the small-molecule default. Twenty distinct standard-residue CA sites
+    // never occur in a small-molecule CIF, so the count alone is a safe test.
+    return residues.size >= 20 && ca >= 20;
+}
+
+// Nucleic-acid residue names (DNA + RNA, matching Ribbon.js NUC_RESIDUES).
+const NUC_RESIDUES = new Set(
+    ['DA', 'DT', 'DG', 'DC', 'DU', 'A', 'C', 'G', 'U', 'T', 'I']);
+
+// True when the cartoon representation would actually draw something: a
+// protein CA trace or a nucleic-acid backbone. Small molecules have neither,
+// so ribbon presets must fall back to an atom representation for them.
+function hasRibbonBackbone(s) {
+    if (!s || !s.atoms) return false;
+    if (looksProtein(s)) return true;
+    for (const a of s.atoms) {
+        if (NUC_RESIDUES.has((a.resName || '').toUpperCase())) return true;
+    }
+    return false;
 }
 
 function loadText(text, filename) {
@@ -278,10 +316,10 @@ const BINDINGS = [
     ['metalEnv',          'metalEnv',           v => v],
     ['showSymmetry',      'showSymmetry',       v => v],
     ['showCell',          'showCell',           v => v],
-    ['showAxes',          'showAxes',           v => v],
     ['symmetryBonds',     'symmetryBonds',      v => v],
     ['clip',              'clip',               v => v],
     ['ellipsoidOutline',  'ellipsoidOutline',   v => v],
+    ['showRings',         'showRings',          v => v],
     ['ortepStyle',        'ortepStyle',         v => v],
     ['ringColor',         'ringColor',          v => v],
     ['cellColor',         'cellColor',          v => v],
@@ -310,6 +348,8 @@ const BINDINGS = [
     ['spotFollowCamera',  'spotFollowCamera',   v => v],
     ['labelSize',         'labelSize',          parseFloat],
     ['labelDistance',     'labelDistance',      parseFloat],
+    ['labelLeaders',      'labelLeaders',       v => v],
+    ['leaderWidth',       'leaderWidth',        parseFloat],
     ['labelOptimize',     'labelOptimize',      v => v],
     ['hideHydrogenLabels','hideHydrogenLabels', v => v],
     ['hideLabelsOn',      'hideLabelsOn',       v => v],
@@ -330,10 +370,31 @@ const PRESETS = {
     illustrated_atoms: { representation: 'spacefill', cartoonWire: false, wireOverlay: false, flatShading: true,  outline: true },
 };
 
+// The ribbon-family presets are authored for macromolecules; on a structure
+// with no cartoon backbone (small molecules) the ribbon builder emits nothing
+// and the preset would blank the figure. Map each ribbon preset to the atom
+// representation that carries the same intent so presets work everywhere.
+const SMALL_MOL_REP = {
+    pretty: 'ballstick',
+    publication: 'ballstick',
+    technical: 'ballstick',
+    b_factor_putty: 'ballstick',
+    wire: 'wire',              // wireframe is the small-molecule "wire" look
+    spring: 'ballstick',
+    cylinders: 'ballstick',
+    contour_cartoon: 'ballstick',   // flat + outline over balls & sticks
+};
+
 $('preset').addEventListener('change', (e) => {
     const p = PRESETS[e.target.value];
     if (!p) return;
-    mv.setStyle(p);
+    const patch = { ...p };
+    // Ribbon presets need a backbone; on small molecules fall back to the
+    // atom representation with the same intent instead of an empty cartoon.
+    if (patch.representation === 'ribbon' && !hasRibbonBackbone(mv.structure)) {
+        patch.representation = SMALL_MOL_REP[e.target.value] || 'ballstick';
+    }
+    mv.setStyle(patch);
     syncUI();
     refresh();
 });
@@ -460,6 +521,7 @@ $('reset-view').addEventListener('click', () => {
 
 $('download-svg').addEventListener('click', () => {
     syncExportLabelScale();
+    syncExportView();
     const name = (mv.info()?.title || 'molvue').replace(/[^\w.-]+/g, '_');
     mv.downloadSVG(`${name}.svg`);
 });
@@ -577,11 +639,14 @@ $('spin-preview').addEventListener('click', () => {
     updatePreviewButton();
 });
 
-// Format select: GIF-only options appear for GIF; the record button follows.
+// Format select: the offline-capture options (width / frame rate) apply to GIF
+// and APNG; the record button label follows the chosen format.
 function updateFormatUI() {
-    const gif = $('video-format').value === 'gif';
-    $('gif-options').style.display = gif ? '' : 'none';
-    $('video-record').textContent = gif ? 'Record GIF' : 'Record WebM';
+    const fmt = $('video-format').value;
+    const offline = fmt === 'gif' || fmt === 'apng';
+    $('gif-options').style.display = offline ? '' : 'none';
+    $('video-record').textContent =
+        fmt === 'gif' ? 'Record GIF' : fmt === 'apng' ? 'Record APNG' : 'Record WebM';
 }
 $('video-format').addEventListener('change', updateFormatUI);
 
@@ -639,6 +704,18 @@ $('video-record').addEventListener('click', async () => {
             downloadBlob(blob, filename);
             status.textContent =
                 `Saved ${filename} — ${spin.duration}s loop · ${(blob.size / 1048576).toFixed(1)} MB`;
+        } else if (format === 'apng') {
+            const { blob, frames, width, height, fps } = await recordApng(view3d, {
+                durationSec: spin.duration,
+                fps: parseInt($('gif-fps').value, 10),
+                width: parseInt($('gif-width').value, 10),
+                axis: spin.axis,
+                direction: spin.direction,
+            }, (p) => setVideoProgress(p, `Encoding APNG… ${Math.round(p * 100)}%`));
+            const filename = animFilename('png');
+            downloadBlob(blob, filename);
+            status.textContent =
+                `Saved ${filename} — ${frames} frames · ${Math.round(fps)} fps · ${width}×${height} · lossless · ${(blob.size / 1048576).toFixed(1)} MB`;
         } else {
             const { blob, frames, width, height, fps } = await recordGif(view3d, {
                 durationSec: spin.duration,
@@ -719,6 +796,87 @@ async function doFetch() {
 $('fetchBtn').addEventListener('click', doFetch);
 $('fetchId').addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); doFetch(); }
+});
+
+// --- session config (File → Save / Load session) ------------------------------
+// A session is the reproducible *configuration* of a figure — every style key
+// plus camera orientation, projection, zoom and spin settings — as portable
+// JSON. It deliberately does NOT embed the structure: load the coordinates
+// first (File → Open or Fetch), then re-apply the session on top.
+
+function collectSession() {
+    const info = mv.info();
+    return {
+        app: 'molvue',
+        version: 1,
+        savedAt: new Date().toISOString(),
+        structure: info
+            ? { title: info.title, format: info.format, atoms: info.atoms }
+            : null,
+        projection: view3d.projection,
+        zoom: mv.zoom,
+        view: view3d.getViewBasis(),
+        spin: { ...spin },
+        style: { ...mv.style },
+    };
+}
+
+function saveSession() {
+    const name = (mv.info()?.title || 'molvue').replace(/[^\w.-]+/g, '_');
+    downloadBlob(
+        new Blob([JSON.stringify(collectSession(), null, 2)],
+            { type: 'application/json' }),
+        `${name}_session.json`);
+}
+
+function applySession(sess) {
+    if (!sess || typeof sess !== 'object' || sess.app !== 'molvue') {
+        throw new Error('not a molVUE session file');
+    }
+    if (sess.style && typeof sess.style === 'object') mv.setStyle(sess.style);
+    if (sess.projection) {
+        view3d.setProjection(sess.projection);
+        $('projection').value = sess.projection;
+    }
+    if (typeof sess.zoom === 'number') mv.zoom = sess.zoom;
+    if (sess.view) {
+        view3d.setViewBasis(sess.view);
+        mv.setView({ basis: sess.view });
+    }
+    if (sess.spin && typeof sess.spin === 'object') {
+        Object.assign(spin, sess.spin);
+        $('spin-duration').value = spin.duration;
+        for (const [gid, attr, val] of [
+            ['spin-axis', 'axis', String(spin.axis)],
+            ['spin-direction', 'dir', String(spin.direction)],
+        ]) {
+            const g = $(gid);
+            if (!g) continue;
+            for (const b of g.querySelectorAll('button')) {
+                b.classList.toggle('active', b.dataset[attr] === val);
+            }
+        }
+        updatePreviewButton();
+    }
+    syncUI();
+    refresh();
+    syncToolbar();
+}
+
+function loadSessionFile(file) {
+    file.text().then((text) => {
+        try {
+            applySession(JSON.parse(text));
+        } catch (err) {
+            alert('Could not load session: ' + err.message);
+        }
+    });
+}
+
+$('session-file').addEventListener('change', (e) => {
+    const f = e.target.files[0];
+    if (f) loadSessionFile(f);
+    e.target.value = '';   // allow re-loading the same file
 });
 
 // --- floating toolbar (WebXTL view settings) ----------------------------------
@@ -830,6 +988,8 @@ menu.addEventListener('click', (e) => {
     if (act === 'about') showAbout();
     else if (act === 'open') $('file').click();
     else if (act === 'open-animation') openAnimationCard();
+    else if (act === 'save-session') saveSession();
+    else if (act === 'load-session') $('session-file').click();
     else $(act)?.click();   // delegate to the existing toolbar/panel handler
 });
 

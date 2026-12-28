@@ -10,6 +10,18 @@
 
 const DEG = Math.PI / 180;
 
+// Tiny vector helpers (this module stays dependency-free).
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+];
+function normalize(a) {
+    const l = Math.hypot(a[0], a[1], a[2]) || 1;
+    return [a[0] / l, a[1] / l, a[2] / l];
+}
+
 export class Camera {
     constructor({ azimuth = 25, elevation = 20 } = {}) {
         this.azimuth = azimuth;   // degrees
@@ -27,6 +39,32 @@ export class Camera {
 
     rotateBy(dAz, dEl) {
         this.setAngles(this.azimuth + dAz, this.elevation + dEl);
+    }
+
+    /**
+     * Set the orientation directly from an orthonormal basis, e.g. the one
+     * reported by ThreeViewer.getViewBasis(): `right`/`up` are the screen
+     * axes, `view` points from the model toward the camera (right-handed:
+     * right × up = view). Unlike azimuth/elevation this can express ANY
+     * orientation, including the roll a trackball rotation produces, so the
+     * SVG export can mirror the WebGL viewer exactly (WYSIWYG).
+     *
+     * The vectors are normalised and re-orthogonalised for floating-point
+     * safety; azimuth/elevation are re-derived from `view` (the roll is
+     * dropped there — those fields only feed setAngles/rotateBy).
+     */
+    setBasis(right, up, view) {
+        const v = normalize(view);
+        // Gram–Schmidt: right ⊥ view, then up closes the right-handed basis.
+        const d = dot(right, v);
+        const r = normalize([right[0] - v[0] * d, right[1] - v[1] * d, right[2] - v[2] * d]);
+        const u = cross(v, r);
+        this.view = v;
+        this.right = r;
+        this.up = u;
+        this.elevation = Math.asin(Math.max(-1, Math.min(1, v[2]))) / DEG;
+        this.azimuth = Math.atan2(v[1], v[0]) / DEG;
+        return this;
     }
 
     _updateBasis() {

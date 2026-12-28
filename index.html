@@ -39,6 +39,9 @@
                     <ul class="dropdown">
                         <li><button type="button" data-action="open">Open…</button></li>
                         <li class="sep"></li>
+                        <li><button type="button" data-action="save-session">Save session…</button></li>
+                        <li><button type="button" data-action="load-session">Load session…</button></li>
+                        <li class="sep"></li>
                         <li><button type="button" data-action="download-svg">Export SVG…</button></li>
                         <li><button type="button" data-action="download-png">Export PNG…</button></li>
                         <li><button type="button" data-action="open-animation">Export video…</button></li>
@@ -144,6 +147,7 @@
                 <div class="card-body">
                     <div id="dropzone">
                         <input type="file" id="file" accept=".cif,.mcif,.pdb,.ent" hidden>
+                        <input type="file" id="session-file" accept=".json,application/json" hidden>
                         <label for="file" class="dz-label">Drop CIF / PDB here or <span class="link">browse…</span></label>
                     </div>
 
@@ -156,7 +160,7 @@
                                 <option value="pdb" selected>PDB</option>
                                 <option value="cod">COD</option>
                             </select>
-                            <input id="fetchId" type="text" placeholder="e.g. 1CRN" spellcheck="false" autocomplete="off">
+                            <input id="fetchId" type="text" value="2GTL" placeholder="e.g. 1CRN" spellcheck="false" autocomplete="off">
                             <button id="fetchBtn" type="button">Fetch</button>
                         </div>
                         <div id="fetchStatus" class="hint fetch-status" hidden></div>
@@ -184,7 +188,6 @@
                     <label class="row"><input type="checkbox" id="showHydrogens" checked> Hydrogens</label>
                     <label class="row"><input type="checkbox" id="showSymmetry"> Symmetry elements</label>
                     <label class="row"><input type="checkbox" id="showCell" checked> Unit cell</label>
-                    <label class="row"><input type="checkbox" id="showAxes" checked> Axis triad</label>
                     <label class="row"><input type="checkbox" id="symmetryBonds" checked> Dashed symmetry contacts</label>
                 </div>
             </details>
@@ -239,9 +242,6 @@
                     <div class="palette" id="scheme-preview" title="Element colours in the active scheme"></div>
                     <label class="row" title="Colour of bonds in uniform style (and of the black sticks in classical ORTEP mode: fixed ink)">Bond colour
                         <input type="color" id="bondColor" value="#888888">
-                    </label>
-                    <label class="row" title="Colour of the ribbon rings on the thermal ellipsoids">Ring colour
-                        <input type="color" id="ringColor" value="#e8e8e8">
                     </label>
                     <label class="row" title="Colour of the unit-cell wireframe">Cell colour
                         <input type="color" id="cellColor" value="#404040">
@@ -333,10 +333,16 @@
                         </select>
                     </label>
                     <label class="row">Label size
-                        <input type="range" id="labelSize" min="6" max="22" step="1" value="11">
+                        <input type="range" id="labelSize" min="6" max="48" step="1" value="20">
                     </label>
-                    <label class="row" title="Gap between an atom and its label, in pixels">Label distance
+                    <label class="row" title="0 puts the label on the atom; larger values push it further out (px gap from the atom's edge above the default)">Label distance
                         <input type="range" id="labelDistance" min="0" max="40" step="1" value="4">
+                    </label>
+                    <label class="row" title="Draw a thin line from every label back to its atom, so displaced labels stay unambiguous">Leader lines
+                        <input type="checkbox" id="labelLeaders" checked>
+                    </label>
+                    <label class="row" title="Thickness (px) of the leader lines tying displaced labels to their atoms — applies to the 3D view and the SVG export">Leader width
+                        <input type="range" id="leaderWidth" min="0.2" max="4" step="0.1" value="0.7">
                     </label>
                     <label class="row" title="Greedily move labels to avoid atoms, bonds and each other. Off: labels sit at a fixed offset from their atom.">Optimize placement
                         <input type="checkbox" id="labelOptimize">
@@ -456,6 +462,10 @@
                         <input type="range" id="ellipsoidOpacity" min="0.05" max="1" step="0.05" value="1">
                     </label>
                     <label class="row"><input type="checkbox" id="ellipsoidOutline" checked> Outline</label>
+                    <label class="row" title="WebXTL-style ribbon rings: the three principal-plane circles drawn on each thermal ellipsoid"><input type="checkbox" id="showRings" checked> Ribbon rings</label>
+                    <label class="row" title="Colour of the ellipsoid ribbon rings (unlit, so it renders exactly as picked — white reads as white)">Ring colour
+                        <input type="color" id="ringColor" value="#cdcdcd">
+                    </label>
                     <label class="row" title="Classical ORTEP line-art look: hatched, outlined ellipsoids instead of solid shells with ribbon rings"><input type="checkbox" id="ortepStyle"> Classical ORTEP style</label>
                 </div>
             </details>
@@ -494,7 +504,7 @@
                         <label>nb <input type="number" id="sc-b" min="0" max="4" value="0"></label>
                         <label>nc <input type="number" id="sc-c" min="0" max="4" value="0"></label>
                     </div>
-                    <label class="row"><input type="checkbox" id="clip" checked> Clip to cell boundary</label>
+                    <label class="row" title="Draw the (super)cell content as complete molecules: every molecule whose centre lies inside the box is drawn whole, instead of slicing molecules at the faces (which leaves dangling bonds and lone atoms)"><input type="checkbox" id="clip" checked> Molecules in cell</label>
                 </div>
             </details>
 
@@ -580,6 +590,7 @@
                             <select id="video-format">
                                 <option value="webm">WebM video</option>
                                 <option value="gif">Animated GIF</option>
+                                <option value="apng">Animated PNG (lossless)</option>
                             </select>
                         </label>
                     </div>
@@ -592,7 +603,7 @@
                                 <option value="1920">1920 px</option>
                             </select>
                         </label>
-                        <label title="GIF delays are stored in 1/100 s steps, so playback snaps to the nearest representable rate (30 fps → 33.3 fps); the loop length stays exact. Higher fps = smoother spin, bigger file.">Frame rate
+                        <label title="Playback frame rate. GIF stores delays in 1/100 s steps so it snaps to the nearest representable rate; APNG and WebM honour the exact rate. Higher fps = smoother spin, bigger file.">Frame rate
                             <select id="gif-fps">
                                 <option value="10">10 fps</option>
                                 <option value="15">15 fps</option>
@@ -605,7 +616,7 @@
                     <button id="video-record" class="primary btn-block">Record WebM</button>
                     <progress id="video-progress" max="100" value="0" hidden></progress>
                     <div id="video-status" class="hint"></div>
-                    <p class="hint">Records one full 360° loop of the model. WebM captures in real time — keep this tab visible while it records. GIF renders every frame offline (seamless loop) and may take a while to encode.</p>
+                    <p class="hint">Records one full 360° loop of the model. WebM captures in real time — keep this tab visible while it records. GIF and animated PNG render every frame offline (seamless loop) and may take a while to encode; APNG is lossless true-colour — the high-quality alternative to GIF.</p>
                 </div>
             </details>
         </aside>

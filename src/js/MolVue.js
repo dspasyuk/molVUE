@@ -44,6 +44,13 @@ export class MolVue {
         this.zoom = 1;
         this.structure = null;
         this.lastScene = null;
+        // Light rig mirrored from the WebGL viewer (ThreeViewer.getViewLighting)
+        // so the SVG shades with the same lights; null = built-in default rig.
+        this.lighting = null;
+        // Keys of atoms hidden in the interactive viewer (selection → Hide).
+        // The export drops them so hidden atoms stay hidden in the SVG; null
+        // = nothing hidden. Set via setHiddenKeys().
+        this.hiddenKeys = null;
         // Multiplier applied to style.labelSize for the SVG pipeline only.
         // The 3D viewer draws labels at a constant pixel size on screen; the
         // export canvas is taller than the viewport, so the exported figure
@@ -86,9 +93,17 @@ export class MolVue {
         return this;
     }
 
-    setView({ azimuth, elevation, zoom } = {}) {
-        this.camera.setAngles(azimuth, elevation);
+    /**
+     * Set the camera. Either by angles ({ azimuth, elevation }) or by an
+     * exact orientation basis ({ basis: { right, up, view } }, as returned
+     * by ThreeViewer.getViewBasis()) which can also carry roll — the way
+     * the app mirrors the WebGL viewer's pose in the SVG export.
+     */
+    setView({ azimuth, elevation, zoom, basis, lighting } = {}) {
+        if (basis) this.camera.setBasis(basis.right, basis.up, basis.view);
+        else this.camera.setAngles(azimuth, elevation);
         if (zoom !== undefined) this.zoom = zoom;
+        if (lighting !== undefined) this.lighting = lighting;
         return this;
     }
 
@@ -111,6 +126,16 @@ export class MolVue {
 
     // --- rendering ---------------------------------------------------------------
 
+    /**
+     * Mirror the interactive viewer's hidden-atom set into the export so
+     * atoms hidden on screen stay hidden in the rendered SVG.
+     * @param {Set<string>|null} keys  atom keys (SceneBuilder.atomKey format)
+     */
+    setHiddenKeys(keys) {
+        this.hiddenKeys = (keys && keys.size) ? keys : null;
+        return this;
+    }
+
     /** Build the scene (cache it for interactivity). */
     buildScene() {
         if (!this.structure) throw new Error('MolVue: no structure loaded');
@@ -119,7 +144,7 @@ export class MolVue {
             : this.style;
         this.lastScene = SceneBuilder.build(
             this.structure, style, this.camera,
-            this.width, this.height, this.zoom);
+            this.width, this.height, this.zoom, this.hiddenKeys);
         return this.lastScene;
     }
 
