@@ -1,6 +1,10 @@
 # molVUE
 
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-blue.svg)](LICENSE)
+[![Live demo](https://img.shields.io/badge/live_demo-GitHub_Pages-2ea44f)](https://dspasyuk.github.io/molVUE/)
+
+**Live demo:** <https://dspasyuk.github.io/molVUE/> — the full viewer runs in
+the browser (GitHub Pages); PDB fetch works there, COD needs the dev proxy.
 
 **Molecular viewer for SC-XRD and protein structures.**
 Interactive WebGL viewing and publication-quality SVG/PNG figures, entirely

@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "type": "module",
   "description": "Molecular viewer for SC-XRD and protein structures: interactive WebGL viewer (WebXTL look) + publication-quality SVG/PNG export.",
+  "homepage": "https://dspasyuk.github.io/molVUE/",
   "author": "Denis Spasyuk",
   "license": "MITNC-1.0",
   "main": "src/js/MolVue.js",
