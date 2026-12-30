@@ -158,6 +158,7 @@ export class MolVue {
             title: this.structure?.title,
             labelSize: this.style.labelSize * (this.labelScale ?? 1),
             labelColor: this.style.labelColor,
+            labelFont: this.style.labelFont,
         });
     }
 

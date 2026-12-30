@@ -330,6 +330,7 @@ dependency (`>=0.160`): install it in the host app and serve it from there.
 | --- | --- | --- |
 | `showLabels` | `'cif'` | `none` · `element` (symbols) · `cif` (deposited labels C1, O2…) |
 | `labelSize` | `20` | px |
+| `labelFont` | `'Helvetica, Arial, sans-serif'` | atom-label typeface (3D viewer + SVG export) |
 | `labelDistance` | `4` | px gap between atom edge and label |
 | `labelLeaders` / `leaderWidth` | `true` / `0.7` | leader line from each displaced label to its atom; thickness in px (3D view + SVG export) |
 | `labelOptimize` | `true` | greedy collision-avoiding placement |

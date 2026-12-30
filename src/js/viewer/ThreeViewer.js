@@ -61,6 +61,7 @@ const DEFAULTS = {
     showLabels: 'cif',
     labelSize: 20,
     labelColor: '#000000',
+    labelFont: 'Helvetica, Arial, sans-serif',
     labelDistance: 4,
     leaderWidth: 0.7,        // leader-line thickness in px (3D + SVG export)
     labelOptimize: false,
@@ -1834,7 +1835,7 @@ export class ThreeViewer {
 
     // Screen-constant sprite label for a symmetry element.
     _addSymLabel(text, p, offset) {
-        const sprite = this._labelSprite(text, 14);
+        const sprite = this._labelSprite(text, 14, '#000000', this.style.labelFont);
         sprite.position.set(p[0] + offset, p[1] + offset, p[2] + offset);
         this._labelSprites.push(sprite);
         this.group.add(sprite);
@@ -1858,7 +1859,8 @@ export class ThreeViewer {
                 ? (atom.label || atom.element || '')
                 : atom.element;
             if (!text) continue;
-            const sprite = this._labelSprite(text, style.labelSize, style.labelColor || '#000000');
+            const sprite = this._labelSprite(text, style.labelSize,
+                style.labelColor || '#000000', style.labelFont);
             sprite.position.set(atom.cart[0], atom.cart[1], atom.cart[2]);
             this._labelSprites.push(sprite);
             this._labelItems.push({ sprite, atom, text });
@@ -2254,7 +2256,8 @@ export class ThreeViewer {
                     Math.abs(tmp.x) < 1.2 && Math.abs(tmp.y) < 1.2;
                 if (onScreen) {
                     const mat = this._labelMaterial(
-                        sprite.userData.text, size, sprite.userData.color, want);
+                        sprite.userData.text, size, sprite.userData.color, want,
+                        sprite.userData.font);
                     sprite.material = mat;
                     sprite.userData.texH = want;
                     sprite.userData.aspect = mat.userData.aspect;
@@ -2277,14 +2280,14 @@ export class ThreeViewer {
     // Cached label material at an explicit texture height; aspect (canvas
     // width / height) is stored on the material so sprites keep proportions
     // when swapped between resolution buckets.
-    _labelMaterial(text, size, color, texH) {
-        const key = `${text}|${size}|${color}|${texH}`;
+    _labelMaterial(text, size, color, texH, font = 'Helvetica, Arial, sans-serif') {
+        const key = `${text}|${size}|${color}|${texH}|${font}`;
         let material = this._labelCache.get(key);
         if (material) return material;
         // Glyph height is fixed by texH; the width grows with the text so
         // long labels ("C18A", "H14B") never clip.
         const probe = document.createElement('canvas').getContext('2d');
-        probe.font = `900 ${Math.round(texH * 0.68)}px Helvetica, Arial, sans-serif`;
+        probe.font = `900 ${Math.round(texH * 0.68)}px ${font}`;
         const canvasW = Math.ceil(Math.max(texH * 2,
             probe.measureText(text).width * 1.12 + texH * 0.4));
         const canvas = document.createElement('canvas');
@@ -2293,7 +2296,7 @@ export class ThreeViewer {
         const ctx = canvas.getContext('2d');
         // Heavy weight + a stroke pass in the label ink thickens the glyph
         // core so the text stays solid when the sprite is minified.
-        ctx.font = `900 ${Math.round(texH * 0.68)}px Helvetica, Arial, sans-serif`;
+        ctx.font = `900 ${Math.round(texH * 0.68)}px ${font}`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.lineJoin = 'round';
@@ -2326,17 +2329,19 @@ export class ThreeViewer {
         return material;
     }
 
-    _labelSprite(text, size, color = '#000000') {
+    _labelSprite(text, size, color = '#000000',
+                 font = 'Helvetica, Arial, sans-serif') {
         // Bake at the resolution the label is drawn at in the fitted view;
         // _updateLabelScales upgrades it if zoom magnifies past this.
         const dom = this.renderer.domElement;
         const ratio = (dom.height || 1) / (dom.clientHeight || 1);
         const texH = this._labelTexBucket(size * ratio);
-        const material = this._labelMaterial(text, size, color, texH);
+        const material = this._labelMaterial(text, size, color, texH, font);
         const sprite = new THREE.Sprite(material);
         sprite.userData.size = size;
         sprite.userData.text = text;
         sprite.userData.color = color;
+        sprite.userData.font = font;
         sprite.userData.texH = texH;
         sprite.userData.aspect = material.userData.aspect;
         const h = size * (this._labelWorldPerPx || 0.045);

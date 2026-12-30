@@ -83,6 +83,7 @@ export const DEFAULT_STYLE = {
     showLabels: 'cif',         // none | element | cif  (cif = deposited atom label)
     labelSize: 20,
     labelColor: '#000000',     // atom-label ink (3D viewer + SVG export)
+    labelFont: 'Helvetica, Arial, sans-serif',   // atom-label typeface
     labelDistance: 4,          // 0 = label on the atom; ≥4 = px gap atom edge→label
     labelLeaders: true,        // thin line from every label back to its atom
     leaderWidth: 0.7,          // leader-line thickness in px (SVG export + 3D)

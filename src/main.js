@@ -347,6 +347,7 @@ const BINDINGS = [
     ['spotPenumbra',      'spotPenumbra',       parseFloat],
     ['spotFollowCamera',  'spotFollowCamera',   v => v],
     ['labelSize',         'labelSize',          parseFloat],
+    ['labelFont',         'labelFont',          v => v],
     ['labelDistance',     'labelDistance',      parseFloat],
     ['labelLeaders',      'labelLeaders',       v => v],
     ['leaderWidth',       'leaderWidth',        parseFloat],

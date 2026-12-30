@@ -36,7 +36,7 @@ export class SvgRenderer {
         // Depth cue fades distant spheres toward the background (fog-like,
         // matching the ribbon fade) rather than veiling them in black.
         const veil = (background && background !== 'none') ? background : '#000000';
-        const font = options.font ?? 'Helvetica, Arial, sans-serif';
+        const font = options.labelFont ?? options.font ?? 'Helvetica, Arial, sans-serif';
 
         const parts = [];
         parts.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"${options.title ? ` aria-label="${esc(options.title)}"` : ''}>`);

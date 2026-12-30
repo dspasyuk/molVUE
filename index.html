@@ -338,6 +338,16 @@
                     <label class="row">Label size
                         <input type="range" id="labelSize" min="6" max="48" step="1" value="20">
                     </label>
+                    <label class="row" title="Typeface for atom labels (3D viewer and SVG export)">Font
+                        <select id="labelFont">
+                            <option value="Helvetica, Arial, sans-serif" selected>Helvetica / Arial</option>
+                            <option value="'Segoe UI', system-ui, sans-serif">Segoe UI / system</option>
+                            <option value="Verdana, Geneva, sans-serif">Verdana</option>
+                            <option value="'Times New Roman', Times, serif">Times (serif)</option>
+                            <option value="Georgia, serif">Georgia (serif)</option>
+                            <option value="'Courier New', Courier, monospace">Courier (mono)</option>
+                        </select>
+                    </label>
                     <label class="row" title="0 puts the label on the atom; larger values push it further out (px gap from the atom's edge above the default)">Label distance
                         <input type="range" id="labelDistance" min="0" max="40" step="1" value="4">
                     </label>
