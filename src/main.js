@@ -8,7 +8,7 @@ import { ThreeViewer } from './js/viewer/ThreeViewer.js';
 import { PROTEIN_PALETTE, NUCLEIC_PALETTE, SS_COLORS } from './js/render/Ribbon.js';
 import { schemeColor, rainbowColor } from './js/core/ElementData.js';
 import { setPngDpi } from './js/core/PngDpi.js';
-import { fetchStructure } from './js/core/StructureFetch.js';
+import { fetchStructure, structureUrl } from './js/core/StructureFetch.js';
 import { recordWebM, recordGif, recordApng, videoExportSupported } from './js/export/VideoExport.js';
 
 // Default demo structure (SHELXL CIF with ADPs), loaded at boot — users swap
@@ -795,7 +795,19 @@ async function doFetch() {
         st.textContent = `Loaded ${filename}`;
     } catch (err) {
         st.classList.add('err');
-        st.textContent = err.message;
+        st.textContent = '';
+        st.append(err.message);
+        // COD CORS failure: offer the direct CIF so the user can download it
+        // and load via File → Open instead.
+        if (err.manualUrl) {
+            st.append(' ');
+            const a = document.createElement('a');
+            a.href = err.manualUrl;
+            a.target = '_blank';
+            a.rel = 'noopener';
+            a.textContent = 'Download the CIF manually';
+            st.append(a, ', then File → Open.');
+        }
     } finally {
         btn.disabled = false;
     }
@@ -804,6 +816,15 @@ async function doFetch() {
 $('fetchBtn').addEventListener('click', doFetch);
 $('fetchId').addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); doFetch(); }
+});
+
+// One-click manual download: open the raw archive CIF in a new tab. The COD
+// server sends no CORS headers, so when the in-browser fetch (and its proxy
+// fallbacks) can't reach it, the user can save the file and use File → Open.
+$('fetchManual').addEventListener('click', () => {
+    const id = $('fetchId').value.trim();
+    if (!id) return;
+    window.open(structureUrl($('fetchSource').value, id), '_blank', 'noopener');
 });
 
 // --- session config (File → Save / Load session) ------------------------------

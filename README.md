@@ -4,7 +4,8 @@
 [![Live demo](https://img.shields.io/badge/live_demo-GitHub_Pages-2ea44f)](https://dspasyuk.github.io/molVUE/)
 
 **Live demo:** <https://dspasyuk.github.io/molVUE/> — the full viewer runs in
-the browser (GitHub Pages); PDB fetch works there, COD needs the dev proxy.
+the browser (GitHub Pages); PDB fetch works there, COD goes through CORS
+proxies with a manual-download fallback.
 
 **Molecular viewer for SC-XRD and protein structures.**
 Interactive WebGL viewing and publication-quality SVG/PNG figures, entirely
@@ -60,8 +61,10 @@ Four output paths share one structure/style pipeline:
   *Metal environment* in the Atoms card.
 - **Fetch by entry id** — the Structure card pulls CIF files straight from
   the RCSB PDB (`files.rcsb.org`, CORS-enabled) or the Crystallography Open
-  Database (`crystallography.net`, via a dev-server proxy — the COD server
-  sends no CORS headers), with id validation, retries and status feedback.
+  Database (`crystallography.net`, which sends no CORS headers: routed through
+  the dev-server proxy locally and public CORS proxies in production, with a
+  one-click "CIF ↗" manual-download fallback), with id validation, retries and
+  status feedback.
 - **Looks presets** — the Presets card applies ready-made combinations
   (PyMOLish Studio presets): cartoon › pretty, publication, technical
   (cartoon + bond hairlines), b factor putty (tube radius follows the B

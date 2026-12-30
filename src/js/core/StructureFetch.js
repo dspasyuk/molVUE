@@ -22,13 +22,30 @@ function url(source, id) {
     return `${PDB_BASE}/${id}.cif`;
 }
 
-// Under the Vite dev server, route COD through the local proxy (the remote
-// server has no CORS headers). Production builds go direct.
-function proxied(u) {
-    if (import.meta.env.DEV && u.startsWith(COD_BASE)) {
-        return '/cod-proxy/' + u.slice(COD_BASE.length + 1);
+// The COD server sends no CORS headers, so a browser cannot fetch it directly.
+// Under the Vite dev server we route through the local proxy; production builds
+// (e.g. the GitHub Pages demo) fall back to public CORS proxies, then to the
+// direct URL as a last resort.
+// No-key public CORS proxies, tried in order. (corsproxy.io now demands an API
+// key, so it is not usable anonymously.) These are best-effort: if the COD
+// server or every proxy is down, the caller falls back to the manual link.
+const COD_PROXIES = [
+    (u) => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}`,
+    (u) => `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(u)}`,
+];
+
+function candidates(source, direct) {
+    if (source !== 'cod') return [direct];
+    const proxies = COD_PROXIES.map((p) => p(direct));
+    if (import.meta.env.DEV) {
+        return ['/cod-proxy/' + direct.slice(COD_BASE.length + 1), ...proxies, direct];
     }
-    return u;
+    return [...proxies, direct];
+}
+
+/** The direct archive URL for an entry (for the manual-download button). */
+export function structureUrl(source, rawId) {
+    return url(source, String(rawId || '').trim());
 }
 
 /**
@@ -36,7 +53,9 @@ function proxied(u) {
  * @param {'pdb'|'cod'} source
  * @param {string} rawId  entry id as typed (trimmed internally)
  * @returns {Promise<{text: string, filename: string}>}
- * @throws {Error} with a user-facing message (bad id, 404, network)
+ * @throws {Error} with a user-facing message (bad id, 404, network); COD
+ *         failures also carry `manualUrl` (the direct CIF link) so the UI can
+ *         offer a manual download.
  */
 export async function fetchStructure(source, rawId) {
     const id = String(rawId || '').trim();
@@ -45,24 +64,34 @@ export async function fetchStructure(source, rawId) {
     } else if (!PDB_ID.test(id)) {
         throw new Error('PDB ids are 4 characters (e.g. 1CRN).');
     }
-    const u = proxied(url(source, id));
+    const direct = url(source, id);
     // crystallography.net drops connections intermittently (the dev proxy
-    // surfaces that as HTTP 500), so retry a couple of times with backoff.
+    // surfaces that as HTTP 500), so retry each candidate a couple of times.
     let res = null;
     let lastErr = '';
-    for (let attempt = 0; attempt < 3; attempt++) {
-        if (attempt) await new Promise(r => setTimeout(r, 400 * attempt));
-        try {
-            res = await fetch(u);
-        } catch (e) {
-            lastErr = `Network error fetching ${id}: ${e.message}`;
-            continue;
+    for (const u of candidates(source, direct)) {
+        for (let attempt = 0; attempt < 2 && !res; attempt++) {
+            if (attempt) await new Promise(r => setTimeout(r, 400 * attempt));
+            try {
+                res = await fetch(u);
+            } catch (e) {
+                lastErr = `Network error fetching ${id}: ${e.message}`;
+                continue;
+            }
+            if (res.status < 500) break;
+            lastErr = `HTTP ${res.status} fetching ${id}.`;
+            res = null;
         }
-        if (res.status < 500) break;
-        lastErr = `HTTP ${res.status} fetching ${id}.`;
-        res = null;
+        if (res) break;
     }
-    if (!res) throw new Error(lastErr);
+    if (!res) {
+        const err = source === 'cod'
+            ? new Error(`${lastErr} The COD server sends no CORS headers and the ` +
+                        `public proxies are unreachable — download the file manually.`)
+            : new Error(lastErr);
+        if (source === 'cod') err.manualUrl = direct;
+        throw err;
+    }
     if (res.status === 404) {
         throw new Error(`${source === 'cod' ? 'COD' : 'PDB'} entry ${id.toUpperCase()} not found.`);
     }
