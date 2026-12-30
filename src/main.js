@@ -22,6 +22,13 @@ import DEFAULT_STRUCTURE from './assets/example.cif?raw';
 // MolVue kept for publication-quality SVG export.
 // ---------------------------------------------------------------------------
 
+// Build stamp injected by Vite (vite.config.js `define`): semantic version +
+// git commit-count build number + short HEAD hash. Falls back safely outside a
+// Vite bundle (e.g. node/tests), where the identifiers don't exist.
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.0.0';
+const APP_BUILD = typeof __APP_BUILD__ !== 'undefined' ? __APP_BUILD__ : 'dev';
+const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
+
 const $ = (id) => document.getElementById(id);
 
 const mv = new MolVue({ width: 1600, height: 1200 });   // SVG export pipeline
@@ -1003,6 +1010,8 @@ function showAbout() {
             '<h3>molVUE</h3>' +
             '<p>Molecular viewer for SC-XRD and protein structures — interactive ' +
             'WebGL viewing and publication-quality SVG/PNG export, in the browser.</p>' +
+            '<p class="muted">Version ' + APP_VERSION +
+            ' (build ' + APP_BUILD + ' · ' + APP_COMMIT + ')</p>' +
             '<p class="muted">Pure JavaScript · no server · MITNC-1.0 ' +
             '© 2026 Denis Spasyuk</p>' +
             '<form method="dialog"><button class="primary">Close</button></form>';
