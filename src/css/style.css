@@ -251,6 +251,13 @@ main {
 .fetch-row select { flex: 0 0 auto; width: 74px; }
 .fetch-row input { flex: 1 1 auto; min-width: 0; }
 .fetch-row button { flex: 0 0 auto; }
+.fetch-alt {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 6px;
+}
+.fetch-alt button { flex: 0 0 auto; }
 .fetch-status { margin-top: 5px; line-height: 1.35; }
 .fetch-status.err { color: #c0392b; }
 .fetch-status a { color: inherit; text-decoration: underline; }
