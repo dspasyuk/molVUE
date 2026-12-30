@@ -23,6 +23,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Full history: the build number injected by vite.config.js is
+          # `git rev-list --count HEAD`, which a shallow (default) checkout
+          # would report as 1 on every deploy.
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
